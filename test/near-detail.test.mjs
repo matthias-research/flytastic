@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DETAIL,detailNear,regionDistance,identity,multiply,transform} from '../public/near-detail-policy.js';
-import {treeSamples,absoluteTreeModels,buildingSamples} from '../public/near-detail-models.js';
+import {treeSamples,absoluteTreeModels,buildingSamples,resolveBuildingSource} from '../public/near-detail-models.js';
 import {createNearDetail} from '../public/near-detail.js';
 
 test('detail uses ground clearance, hysteresis and bounded geographic distance',()=>{
@@ -27,25 +27,35 @@ test('tree sampling preserves instance positions and Blob tiles retain external 
   assert.ok(new TextDecoder().decode(rewritten).includes('https://3d.geo.admin.ch/trees/model/tree.gltf'));
   const invalid=source.slice(0);new DataView(invalid).setUint32(8,1,true);assert.throws(()=>treeSamples(invalid,identity()),/Invalid/);
 });
-function houseTile() {
+function houseTile({uuid,color=[.8,.2,.2,1]}={}) {
   const binary=new ArrayBuffer(56),view=new DataView(binary);
   [0,0,0, 12,0,0, 0,12,0].forEach((x,i)=>view.setFloat32(i*4,x,true));
   [0,1,2].forEach((x,i)=>view.setUint16(48+i*2,x,true));
   const gltf={asset:{version:'2.0'},buffers:[{byteLength:56}],bufferViews:[{buffer:0,byteOffset:0,byteLength:36},{buffer:0,byteOffset:36,byteLength:12},{buffer:0,byteOffset:48,byteLength:6}],
     accessors:[{bufferView:0,type:'VEC3',componentType:5126,count:3},{bufferView:1,type:'SCALAR',componentType:5126,count:3},{bufferView:2,type:'SCALAR',componentType:5123,count:3}],
-    materials:[{pbrMetallicRoughness:{baseColorFactor:[.8,.2,.2,1]}}],meshes:[{primitives:[{attributes:{POSITION:0,_BATCHID:1},indices:2,material:0}]}],
+    materials:[{pbrMetallicRoughness:{baseColorFactor:color}}],meshes:[{primitives:[{attributes:{POSITION:0,_BATCHID:1},indices:2,material:0}]}],
     nodes:[{mesh:0}],scenes:[{nodes:[0]}],scene:0};
   const encoded=new TextEncoder().encode(JSON.stringify(gltf)),jl=Math.ceil(encoded.length/4)*4,glb=new ArrayBuffer(28+jl+56),g=new DataView(glb);
   g.setUint32(0,0x46546c67,true);g.setUint32(4,2,true);g.setUint32(8,glb.byteLength,true);g.setUint32(12,jl,true);g.setUint32(16,0x4e4f534a,true);
   new Uint8Array(glb,20,jl).fill(32);new Uint8Array(glb,20,encoded.length).set(encoded);g.setUint32(20+jl,56,true);g.setUint32(24+jl,0x004e4942,true);new Uint8Array(glb,28+jl).set(new Uint8Array(binary));
   const ft=new TextEncoder().encode(JSON.stringify({BATCH_LENGTH:1,RTC_CENTER:[6378137,0,0]})),fl=Math.ceil(ft.length/8)*8;
-  const result=new ArrayBuffer(28+fl+glb.byteLength),r=new DataView(result);new Uint8Array(result).set(new TextEncoder().encode('b3dm'));r.setUint32(4,1,true);r.setUint32(8,result.byteLength,true);r.setUint32(12,fl,true);
-  new Uint8Array(result,28,fl).fill(32);new Uint8Array(result,28,ft.length).set(ft);new Uint8Array(result,28+fl).set(new Uint8Array(glb));return result;
+  const bt=new TextEncoder().encode(JSON.stringify(uuid?{UUID:[uuid]}:{})),bl=Math.ceil(bt.length/8)*8;
+  const result=new ArrayBuffer(28+fl+bl+glb.byteLength),r=new DataView(result);new Uint8Array(result).set(new TextEncoder().encode('b3dm'));r.setUint32(4,1,true);r.setUint32(8,result.byteLength,true);r.setUint32(12,fl,true);r.setUint32(20,bl,true);
+  new Uint8Array(result,28,fl).fill(32);new Uint8Array(result,28,ft.length).set(ft);new Uint8Array(result,28+fl,bl).fill(32);new Uint8Array(result,28+fl,bt.length).set(bt);new Uint8Array(result,28+fl+bl).set(new Uint8Array(glb));return result;
 }
 test('house color samples lie inside roof triangles and honor source up-axis/RTC placement',async()=>{
   const points=await buildingSamples(houseTile(),identity(),()=>{throw Error('Uncompressed fixture should not need Draco');},'Z');
   assert.equal(points.length,1);assert.equal(points[0][0].length,1);
   const sample=points[0][0][0];assert.equal(sample.weight,144);assert.ok(sample.point[0]>0&&sample.point[0]<.0001);assert.equal(sample.point[1],0);
+});
+test('extraction includes the roof and walls of one UUID and excludes a neighboring building',async()=>{
+  const uuid='a5dbf073-1854-4841-a122-849e744be33c',parts=[houseTile({uuid:`{${uuid.toUpperCase()}}`}),houseTile({uuid,color:[.8,.8,.2,1]}),houseTile({uuid:'ff567245-2150-417d-9ff8-bc1f61e25c15'})];
+  const buffer=new ArrayBuffer(16+parts.reduce((s,p)=>s+p.byteLength,0)),v=new DataView(buffer);new Uint8Array(buffer).set(new TextEncoder().encode('cmpt'));v.setUint32(4,1,true);v.setUint32(8,buffer.byteLength,true);v.setUint32(12,parts.length,true);
+  let at=16;for(const part of parts){new Uint8Array(buffer,at,part.byteLength).set(new Uint8Array(part));at+=part.byteLength;}
+  const source={tile:{url:'test.b3dm',frame:identity()},part:0,feature:0},roof=resolveBuildingSource(buffer,source),wall=resolveBuildingSource(buffer,{...source,part:1});
+  assert.deepEqual(roof,wall);assert.equal(roof.members.length,2);
+  const noDraco=()=>{throw Error('No Draco in fixture');},a=await buildingSamples(buffer,identity(),noDraco,'Z',{part:0,feature:0}),b=await buildingSamples(buffer,identity(),noDraco,'Z',{part:1,feature:0});
+  assert.deepEqual(a,b);assert.equal(a.length,2);assert.notDeepEqual(a[0].color,a[1].color,'Both roof and wall materials included');
 });
 test('runtime cleanup terminates the worker; high flight never starts detail work',()=>{
   const messages=[];let starts=0,terminated=0;

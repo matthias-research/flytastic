@@ -123,6 +123,8 @@ export function createRenderer({canvas,host,credits}) {
       }).catch(e=>{if(generation===detailGeneration)detailError=e.message;});
     },
     setHouseAppearance(settings) {houseAppearance={...houseAppearance,...settings};detail?.setHouseAppearance(houseAppearance);},
+    pickHouse(x,y){return detail?.pickHouse(x,y);},
+    editorView(x,y){const array=p=>[p.x,p.y,p.z],ray=viewer.camera.getPickRay(new C.Cartesian2(x,y));return {position:array(viewer.camera.positionWC),direction:array(viewer.camera.directionWC),up:array(viewer.camera.upWC),rayDirection:array(ray.direction)};},
     prepare:(east,north)=>groundSampler.prepare(east,north),
     ground:(east,north)=>groundSampler.ground(east,north),
     labelGround:p=>viewer.scene.globe.getHeight(C.Cartographic.fromDegrees(p.longitude,p.latitude))/1000,
@@ -169,6 +171,7 @@ export function createRenderer({canvas,host,credits}) {
     diagnostics() {
       const gl=viewer.canvas.getContext('webgl2'),ext=gl?.getExtension('WEBGL_debug_renderer_info');
       return {gpu:ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):gl?.getParameter(gl.RENDERER),width:viewer.canvas.width,height:viewer.canvas.height,
+        camera:Object.fromEntries(['position','direction','up'].map(key=>{const p=viewer.camera[`${key}WC`];return [key,[p.x,p.y,p.z]];})),
         version:C.VERSION,terrain:(detailEnabled?!detailSurface:flattened)?'swissALTI3D ground':'swissSURFACE3D roofs and canopies',imagery:'SWISSIMAGE',fovDegrees:60,nearDetail:detail?.status};
     },
     dispose(){disposed=true;detailGeneration++;detail?.dispose();detailTerrain?.dispose();groundSampler?.dispose();surfaceProvider?.dispose();viewer?.destroy();canvas.hidden=false;host.hidden=true;},

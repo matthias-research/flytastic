@@ -50,6 +50,101 @@ caches. Returning to an already viewed surface avoids rebuilding its heightmaps.
 
 ## Controls
 
+### Photograph a house: first texture workshop
+
+1. Run `npm start`, choose **Swisstopo**, and enable **Nearby houses & trees**.
+2. Zoom close to a house, below 450 m above ground, and wait for its geometry.
+3. Click **Texture a house…**, then click a visible building. The workshop opens
+   that building in another tab. Drag to orbit it, scroll to zoom, and click a
+   face or choose one from the face menu.
+4. Under **Account and collaboration**, create an account. The first account
+   becomes the owner; later accounts are contributors. Accounts are local to this
+   server. Sign in again after a server restart.
+5. Choose a JPEG, PNG, or WebP photograph, or drag one onto the photo alignment
+   view (at most 10 MiB / 24 megapixels). Move
+   the four numbered handles until the yellow face outline matches the photo.
+   Scroll over the photo to zoom, drag its background to pan, or enter exact
+   handle coordinates. Switch faces freely while keeping the photograph loaded;
+   returning to a face restores its working alignment for that photo. Loading
+   images, selecting faces, and adjusting handles never change the house texture
+   or display confirmation dialogs.
+6. **Save draft** applies only the current face to the atlas and both house views,
+   preserving other saved faces. Then **Publish revision …** as the owner. Repeat
+   for other faces. Working alignments on other faces remain temporary until saved.
+   Contributor drafts can be reviewed through **Reload saved** and **History and
+   rollback**. The owner can publish a historical revision to roll back.
+7. Reload the landscape to load the published texture. Geometry outside edited
+   houses keeps its existing appearance.
+
+The left column has two stacked views: an isolated house above and the same
+house in Flytastic below, with aerial imagery, terrain, and nearby houses/trees.
+Both start on the side you clicked in the landscape, with the clicked face
+selected. Cameras are linked by default: orbit or zoom in either pane to update
+both. Uncheck **Link cameras** to inspect hidden faces independently, or click
+**Match views** to copy the last-used camera to the other pane. Drag the divider
+to resize the panes (or focus it and use the up/down arrow keys). Both panes show
+the selected face outline, saved texture, and camera bearing. The isolated view
+uses a bold yellow border with a dark edge, plus dashed edges for hidden faces.
+The **← Flytastic** link returns to the lower landscape pane's current camera,
+including when the two panes are unlinked.
+
+New layouts are optimized once on the server before the first photo edit. The
+preparation removes duplicate triangles, reconstructs planar boundaries, samples
+visibility from outside the building, and gives exposed walls more detail than
+hidden floors or internal roof caps. xatlas packs the actual face shapes, tries
+rotations and texture densities, and keeps the best valid layout found within a
+12-second packing budget. A separate worker keeps the server responsive; complex
+geometry can take longer overall. Preparation has a 45-second hard timeout.
+
+Photo alignment stays upright, independent of atlas placement or rotation. Every
+face, including currently untextured faces, receives its permanent allocation.
+Completed layouts are persisted before photographs are saved and reused across
+users and restarts. Concurrent requests for one building share a preparation;
+at most two different buildings prepare simultaneously. Atlas size remains 1024².
+
+Existing saved layouts stay unchanged until you sign in and choose **Optimize
+texture layout**. This removes duplicate geometry and rebakes retained photos
+into a new draft, preserving their physical alignment. Publish it when ready;
+the previous publication and history remain available. The atlas preview and
+coverage indicator let you inspect the result.
+
+Try the complete editing and saving workflow without live geographic downloads
+at `/house-editor.html?demo=1`. This explicitly labeled demo uses a synthetic
+gable-roof house; its lower pane has no live surroundings. It does not alter a
+real building in the landscape.
+
+Original images, alignment, prepared UV layouts, users, draft history, and 1024² JPEG
+atlases are stored under `.local/house-textures/`, excluded from Git. Back up this
+directory to retain your edits. Set `FLYTASTIC_TEXTURES` to use another persistent
+directory. Generated atlas assets use content-addressed URLs; uploads are deduplicated.
+The server continues to listen on loopback only; the contributor workflow can be
+tested with separate browser profiles/accounts on the same machine.
+
+The first version uses exact revisioned tile/part/feature identities, connected
+planar triangle groups, optimized polygon packing, manual perspective alignment,
+and one texture per building. Roof and wall features sharing the same swisstopo
+UUID are grouped into one editable building, including UUIDs written with or
+without braces. Clicking either component opens the same geometry and atlas.
+The landscape replacement hides every member of the group. It supports non-convex planar faces and preserves
+holes using the original triangles. There is no automatic migration when source
+geometry changes. Current limits are 50,000 triangles / 800 faces per building
+and 16 resident custom building models; large buildings may need a larger atlas
+in a future version. Unused islands use neutral wall/roof colors. Custom houses
+follow the existing detail fade, terrain-cell clipping, and layer cleanup.
+
+Run `npm run test:house-textures` for the Chrome demo pipeline check. Set
+`LIVE_HOUSES=1` when running it to additionally select and texture a real
+swisstopo house and reload it in the landscape. Test data and screenshots use
+separate `.local/house-test-*/` directories. See
+[HOUSE-TEXTURING.md](HOUSE-TEXTURING.md) for the design and milestone scope.
+
+`npm run measure:house-atlas` compares the original shelf layout with optimized
+packing on the revisioned Ritterhaus source. It reports actual polygon coverage,
+facade pixel dimensions, duplicate removal, and elapsed time; artifacts are under
+`.local/house-atlas-benchmark/`. Source imagery is not required. The packer uses
+[xatlas](https://github.com/jpcy/xatlas) through the pinned MIT-licensed
+`xatlas-wasm` dependency.
+
 ### Nearby houses and trees (Swisstopo)
 
 **Nearby houses & trees** is optional and starts off. Enable it in the Swisstopo

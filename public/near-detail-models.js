@@ -1,4 +1,5 @@
 import {identity,multiply,transform,geographic,DETAIL} from './near-detail-policy.js';
+import {resolveHouseMembers,sourceMembers} from './house-source.js';
 
 const decoder=new TextDecoder();
 const json=(buffer,start,length)=>JSON.parse(decoder.decode(new Uint8Array(buffer,start,length)).replace(/\0/g,'').trim());
@@ -12,7 +13,12 @@ export function tileParts(buffer,offset=0,length=buffer.byteLength) {
   }
   if(!['b3dm','i3dm'].includes(magic))throw Error('Unsupported scenery tile');
   const header=magic==='i3dm'?32:28,ft=v.getUint32(12,true),fb=v.getUint32(16,true),bt=v.getUint32(20,true),bb=v.getUint32(24,true);
-  return [{magic,buffer,offset,length,view:v,table:json(buffer,offset+header,ft),binary:offset+header+ft,model:offset+header+ft+fb+bt+bb}];
+  return [{magic,buffer,offset,length,view:v,table:json(buffer,offset+header,ft),properties:bt?json(buffer,offset+header+ft+fb,bt):{},binary:offset+header+ft,model:offset+header+ft+fb+bt+bb}];
+}
+
+export function resolveBuildingSource(buffer,source) {
+  const identities=tileParts(buffer).map(p=>Array.from({length:p.table.BATCH_LENGTH||0},(_,i)=>p.properties.UUID?.[i]||p.properties['gml:id']?.[i]));
+  return {tile:source.tile,...resolveHouseMembers(identities,source.part,source.feature)};
 }
 
 // External I3DM model references must retain their upstream base after the tile
@@ -60,9 +66,13 @@ function nodeMatrix(node) {
 }
 
 // Decode the source bytes in the worker. No GPU readback or ModelReader bridge.
-export async function buildingSamples(buffer,frame,draco,upAxis='Y') {
-  const results=[];
-  for(const part of tileParts(buffer)) {
+export async function buildingSamples(buffer,frame,draco,upAxis='Y',extract) {
+  const results=[],geometry=[];
+  const parts=tileParts(buffer);
+  const members=extract?sourceMembers(resolveBuildingSource(buffer,{tile:{},...extract})):[];
+  for(const [partIndex,part] of parts.entries()) {
+    if(extract&&!members.some(m=>m.part===partIndex))continue;
+    const selectedIds=new Set(members.filter(m=>m.part===partIndex).map(m=>m.feature));
     if(part.magic!=='b3dm')throw Error('Expected batched houses');
     const n=part.table.BATCH_LENGTH;if(!Number.isInteger(n)||n>DETAIL.maxFeatures)throw Error('House tile too large');
     const v=new DataView(buffer),start=part.model;
@@ -81,7 +91,7 @@ export async function buildingSamples(buffer,frame,draco,upAxis='Y') {
     }
     async function primitive(p,matrix) {
       const color=gltf.materials?.[p.material]?.pbrMetallicRoughness?.baseColorFactor;
-      if(!color||color[0]<=color[1]*1.5)return; // Same source roof classification as SwissExplorer.
+      if(!extract&&(!color||color[0]<=color[1]*1.5))return; // Same source roof classification as SwissExplorer.
       let positions,ids,indices;
       const ext=p.extensions?.KHR_draco_mesh_compression;
       if(ext) {
@@ -103,6 +113,11 @@ export async function buildingSamples(buffer,frame,draco,upAxis='Y') {
       for(let i=0;i<indices.length;i+=3) {
         const vertices=indices.slice(i,i+3),id=Math.round(ids[vertices[0]]);if(!features[id])continue;
         const [a,b,c]=vertices.map(j=>transform(matrix,positions.slice(j*3,j*3+3))),u=b.map((x,j)=>x-a[j]),w=c.map((x,j)=>x-a[j]);
+        if(extract){
+          // Source red/yellow materials classify roofs/walls; they are not facade colors.
+          const fallback=color&&color[0]>color[1]*1.5?[130/255,116/255,104/255]:[166/255,161/255,148/255];
+          if(selectedIds.has(id))geometry.push({points:[a,b,c],color:fallback});continue;
+        }
         const area=Math.hypot(u[1]*w[2]-u[2]*w[1],u[2]*w[0]-u[0]*w[2],u[0]*w[1]-u[1]*w[0]);if(area<.1)continue;
         const list=features[id];list.push({point:geographic(a.map((x,j)=>(x+b[j]+c[j])/3)),weight:area});list.sort((x,y)=>y.weight-x.weight);if(list.length>9)list.length=9;
       }
@@ -111,5 +126,5 @@ export async function buildingSamples(buffer,frame,draco,upAxis='Y') {
     for(const index of gltf.scenes[gltf.scene||0].nodes)await visit(index,base);
     results.push(features);
   }
-  return results;
+  return extract?geometry:results;
 }

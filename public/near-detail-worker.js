@@ -1,5 +1,5 @@
 import {DETAIL,completeTileCoverage,regionDistance,regionInView,regionsOverlap,identity,multiply} from './near-detail-policy.js';
-import {treeSamples,buildingSamples,absoluteTreeModels} from './near-detail-models.js';
+import {treeSamples,buildingSamples,absoluteTreeModels,resolveBuildingSource} from './near-detail-models.js';
 import {PHOTO_URL,PHOTO_LEVEL,photoPixel,canopyColor,treePhotoColor} from './tree-photo-colors.js';
 
 const SOURCES={
@@ -102,6 +102,16 @@ async function colorsFor(tile,buffer,signal) {
   return {colors,cached:false};
 }
 self.onmessage=async({data})=>{
+  if(data.type==='extract') {
+    try {
+      if(!data.tile.url.startsWith('https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/'))throw Error('Unexpected building source');
+      const buffer=await response(data.tile.url,undefined,DETAIL.maxBytes);
+      const triangles=await buildingSamples(buffer,data.tile.frame,draco,data.tile.upAxis,{part:data.part,feature:data.feature});
+      const source=resolveBuildingSource(buffer,data);
+      self.postMessage({type:'extracted',id:data.id,triangles,source});
+    }catch(error){self.postMessage({type:'extracted',id:data.id,error:error.message});}
+    return;
+  }
   if(data.type==='cancel'){preparation?.abort();return;}
   if(data.type==='select') {
     selection?.abort();const controller=selection=new AbortController();

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>House textures · Flytastic</title>
+<link rel="stylesheet" href="/vendor/cesium/Widgets/widgets.css"><link rel="stylesheet" href="/house-editor.css"></head>
+<body>
+<header><a id="back-to-flytastic" href="/?model=swisstopo&detail=1">← Flytastic</a><strong>House texture workshop</strong><span id="identity">Loading…</span></header>
+<main>
+  <section class="building" aria-label="House and landscape views">
+    <div class="view-controls"><label><input id="link-cameras" type="checkbox" checked> Link cameras</label><button id="match-views">Match views</button><span>Drag the divider to resize</span></div>
+    <div id="view-stack">
+      <div class="view-pane"><div id="building-view"></div><span class="view-title">Isolated house</span><span id="isolated-compass" class="compass"></span><div class="view-help">Drag to orbit · scroll to zoom · click a face</div></div>
+      <div id="view-divider" role="separator" tabindex="0" aria-label="Resize house and landscape views" aria-orientation="horizontal" aria-valuemin="20" aria-valuemax="80" aria-valuenow="50"></div>
+      <div class="view-pane"><div id="landscape-view"></div><span class="view-title">In Flytastic</span><span id="landscape-compass" class="compass"></span><div id="landscape-status" class="view-help" role="status">Loading surroundings…</div></div>
+    </div>
+  </section>
+  <section class="workspace">
+    <div class="toolbar"><label>Face <select id="faces" aria-label="Building face"></select></label><button id="reset-view">Reset view</button><button id="upgrade-uvs" hidden>Optimize texture layout</button><span id="building-info"></span></div>
+    <p>Load a photo, select a face, and adjust the four handles freely. The yellow border marks the selected face. Only Save changes the house texture. Scroll to zoom; drag the photo to pan.</p>
+    <div class="toolbar"><label class="upload">Choose photo <input id="photo" type="file" accept="image/jpeg,image/png,image/webp"></label><button id="fit">Fit photo</button><button id="reset-alignment">Reset handles</button></div>
+    <div id="photo-dropzone"><canvas id="alignment" width="1000" height="650" aria-label="Drop a photo here and adjust its perspective alignment handles"></canvas><span class="photo-drop-hint">Drop a photo here<br><small>JPEG, PNG or WebP · or use Choose photo</small></span></div>
+    <div class="toolbar"><label>Selected handle <select id="handle"><option value="0">1 · top left</option><option value="1">2 · top right</option><option value="2">3 · bottom right</option><option value="3">4 · bottom left</option></select></label><label>X <input id="handle-x" type="number" step="1"></label><label>Y <input id="handle-y" type="number" step="1"></label></div>
+    <label>Photo source / attribution <input id="provenance" maxlength="2000" placeholder="For example: own photo, November 2026"></label>
+    <div class="toolbar actions"><button id="save" class="primary" disabled>Save draft</button><button id="publish" disabled>Publish latest</button><button id="reload">Reload saved</button><span id="revision"></span></div>
+    <p id="status" role="status" aria-live="polite">Loading building…</p>
+    <details><summary>Account and collaboration</summary><p id="account-note">The first registered account owns this local workshop. Later accounts can submit drafts; the owner reviews and publishes.</p>
+      <form id="account"><label>Name <input id="name" autocomplete="username" required minlength="2" maxlength="40"></label><label>Password <input id="password" type="password" autocomplete="current-password" required minlength="8" maxlength="256"></label><button name="action" value="login">Sign in</button><button name="action" value="register">Create account</button></form><button id="logout">Sign out</button>
+    </details>
+    <details><summary>History and rollback</summary><button id="history-load">Refresh history</button><ol id="history"></ol></details>
+    <details><summary>Atlas preview</summary><img id="atlas-preview" alt="Current 1024 by 1024 building atlas"></details>
+    <p class="small">Edits are tied to this exact swisstopo geometry revision. Originals and alignment are retained. Only published revisions appear in the landscape.</p>
+  </section>
+</main>
+<script src="/vendor/cesium/Cesium.js"></script><script type="module" src="/house-editor.js"></script>
+</body></html>

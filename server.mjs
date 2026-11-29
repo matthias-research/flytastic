@@ -4,12 +4,15 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { DEFAULT_DATA, readCatalog, readTile } from './lib/data.mjs';
 import { ORIGINAL_MODEL, SWISSTOPO_MODEL } from './public/models.js';
+import { createHouseStore } from './lib/house-store.mjs';
 
 const root=process.env.FLYTASTIC_DATA||DEFAULT_DATA,port=Number(process.env.PORT||3000);
 let packs=[];
 try{packs=await readCatalog(root);}catch(error){console.warn(`Original dataset unavailable: ${error.message}\nSwisstopo streaming remains available.`);}
 const publicRoot=new URL('./public/',import.meta.url),cesiumRoot=fileURLToPath(new URL('./node_modules/cesium/Build/Cesium/',import.meta.url));
 const files=new Map([['/','index.html']]);
+const houseStore=createHouseStore(process.env.FLYTASTIC_TEXTURES||fileURLToPath(new URL('./.local/house-textures/',import.meta.url)));
+for(const name of ['house-editor.html','house-editor.css','house-editor.js','house-geometry.js','house-atlas.js','house-textures.js','house-views.js','house-source.js','house-atlas-layout.js'])files.set(`/${name}`,name);
 for(const name of ['app.js','models.js','terrain.js','geometry-worker.js','lod.js','math.js','camera-state.js','flight.js','flight-controls.js','frame-metrics.js','flight-terrain.js','swiss-coordinates.js','quantized-mesh.js','surface-heights.js','surface-stream.js','surface-tile.js','surface-worker.js','surface-provider.js','renderers/flytastic.js','renderers/cesium.js','style.css'])files.set(`/${name}`,name);
 const mime={html:'text/html; charset=utf-8',js:'text/javascript; charset=utf-8',css:'text/css; charset=utf-8',json:'application/json',wasm:'application/wasm',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',svg:'image/svg+xml'};
 files.set('/snow.js','snow.js');
@@ -25,6 +28,8 @@ files.set('/overlays/village-flag-credits.json','overlays/village-flag-credits.j
 files.set('/overlays/village-flag-credits.html','overlays/village-flag-credits.html');
 const server=http.createServer(async(req,res)=>{
   try {
+    const url=new URL(req.url,'http://localhost');
+    if(url.pathname==='/api/house-textures'||url.pathname.startsWith('/api/house-textures/')){await houseStore(req,res,url);return;}
     if(!['GET','HEAD'].includes(req.method)){res.writeHead(405).end();return;}
     const pathname=new URL(req.url,'http://localhost').pathname;
     let body,type;

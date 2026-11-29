@@ -24,6 +24,7 @@ const destinations={interlaken:[632,173,Math.PI,-.03],zermatt:[625,100,Math.PI,-
 const keys=new Set(),metrics=new FrameMetrics();
 let models,model,renderer,flight=null,resetting=true,resetId=0,failure='',notice='',noticeUntil=0;
 let placeSearch,mapNavigation,geographicLabels,navigationMode='map',cameraSaveTimer;
+let pickingHouse=false;
 const camera=()=>({eye:[...state.eye],yaw:state.yaw,pitch:state.pitch,roll:state.roll,speed:+$('speed').value,destination:$('destination').value});
 const ground=()=>renderer.ground(state.eye[0],-state.eye[2])??((flight?.lastGround??(state.eye[1]*1000-650))/1000);
 function notify(text){$('message').textContent=text;$('message').hidden=!text;}
@@ -74,6 +75,21 @@ $('near-detail').onchange=()=>{
   $('detail-surface-label').hidden=$('detail-surface-note').hidden=!nearDetail;
   const url=new URL(location.href);url.searchParams.set('detail',nearDetail?'1':'0');history.replaceState(null,'',url);
 };
+$('edit-house').onclick=()=>{
+  pauseFlight();
+  if(!nearDetail){$('near-detail').checked=true;$('near-detail').onchange();}
+  pickingHouse=!pickingHouse;$('edit-house').textContent=pickingHouse?'Cancel house selection':'Texture a house…';
+  $('edit-house-status').textContent=pickingHouse?'Click a visible house. Zoom below 450 m above ground and wait for the houses to appear.':'';
+};
+surface.addEventListener('pointerdown',e=>{
+  if(!pickingHouse)return;e.preventDefault();e.stopImmediatePropagation();
+  const r=surface.getBoundingClientRect(),source=renderer.pickHouse?.(e.clientX-r.left,e.clientY-r.top);
+  if(!source){$('edit-house-status').textContent='No house here yet. Click a visible building after nearby scenery is ready.';return;}
+  // Strip runtime bounding objects; retain only the immutable source locator.
+  const selected={tile:{url:source.tile.url,frame:source.tile.frame,upAxis:source.tile.upAxis},part:source.part,feature:source.feature,members:source.members,buildingId:source.buildingId,view:renderer.editorView?.(e.clientX-r.left,e.clientY-r.top)};
+  window.open(`/house-editor.html#${encodeURIComponent(JSON.stringify(selected))}`,'_blank','noopener');
+  pickingHouse=false;$('edit-house').textContent='Texture a house…';$('edit-house-status').textContent='House opened in the texture workshop.';
+},{capture:true});
 $('detail-surface').onchange=()=>{
   detailSurface=$('detail-surface').checked;renderer.setNearDetail(nearDetail,detailSurface);
   $('flattened').checked=nearDetail?!detailSurface:flattened;
@@ -135,7 +151,7 @@ async function reset(pose=null,place=null,isCurrent=()=>true) {
     if(place&&(!Number.isFinite(height)||!Number.isFinite(targetHeight)||targetHeight<=0))throw Error('No terrain is available for this place in the selected version.');
     const altitude=place?Math.max(height+.65,targetHeight+place.offset*Math.tan(50*Math.PI/180)):height+.65;
     if(place)pitch=-Math.atan2(altitude-targetHeight,place.offset);
-    state.eye=pose?.eye?[...pose.eye]:[x,altitude,-y];state.yaw=pose?.yaw??yaw;state.pitch=clamp(pose?.pitch??pitch,MIN_PITCH,MAX_PITCH);state.roll=pose?.roll??0;
+    state.eye=pose?.eye?[...pose.eye]:[x,altitude,-y];state.yaw=pose?.yaw??yaw;state.pitch=pose?.pitch??clamp(pitch,MIN_PITCH,MAX_PITCH);state.roll=pose?.roll??0;
     renderer.reset(state);failure='';
     if(!pose?.eye){const url=new URL(location.href);url.hash=place?cameraHash(camera()):'';history.replaceState(null,'',url);}
     document.title=place?`Flytastic · ${place.name}`:'Flytastic — Swiss terrain explorer';
@@ -211,6 +227,7 @@ async function boot() {
   if(pose){if(Object.hasOwn(destinations,pose.destination))$('destination').value=pose.destination;$('speed').value=pose.speed;$('speed').oninput();}
   await reset(pose);$('model').disabled=false;$('flattened').disabled=modelId==='swisstopo'&&nearDetail;$('near-detail').disabled=modelId!=='swisstopo';controls.enable();
   $('detail-surface').disabled=modelId!=='swisstopo';
+  $('edit-house').disabled=modelId!=='swisstopo';
   for(const id of ['house-lights','house-ambient','house-walls','house-appearance-reset'])$(id).disabled=modelId!=='swisstopo';
   geographicLabels=createGeographicLabels(renderer);
   placeSearch=configurePlaceSearch(navigatePlace);$('place-search').disabled=false;
