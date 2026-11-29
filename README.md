@@ -57,9 +57,7 @@ caches. Returning to an already viewed surface avoids rebuilding its heightmaps.
 3. Click **Texture a house…**, then click a visible building. The workshop opens
    that building in another tab. Drag to orbit it, scroll to zoom, and click a
    face or choose one from the face menu.
-4. Under **Account and collaboration**, create an account. The first account
-   becomes the owner; later accounts are contributors. Accounts are local to this
-   server. Sign in again after a server restart.
+4. Everyone can contribute immediately; there are no accounts or registration.
 5. Choose a JPEG, PNG, or WebP photograph, or drag one onto the photo alignment
    view (at most 10 MiB / 24 megapixels). Move
    the four numbered handles until the yellow face outline matches the photo.
@@ -69,11 +67,13 @@ caches. Returning to an already viewed surface avoids rebuilding its heightmaps.
    images, selecting faces, and adjusting handles never change the house texture
    or display confirmation dialogs.
 6. **Save draft** applies only the current face to the atlas and both house views,
-   preserving other saved faces. Then **Publish revision …** as the owner. Repeat
-   for other faces. Working alignments on other faces remain temporary until saved.
-   Contributor drafts can be reviewed through **Reload saved** and **History and
-   rollback**. The owner can publish a historical revision to roll back.
-7. Reload the landscape to load the published texture. Geometry outside edited
+   preserving other saved faces. Only the baked 4096 × 4096 JPEG is uploaded;
+   the photo and its handle positions stay in your browser. Repeat for other faces.
+   Working alignments on other faces remain temporary until saved.
+7. Until the hosting owner first finalizes a house, each save also updates its
+   provisional rendered texture. After finalization, saves affect only the draft.
+   The owner reviews the draft and clicks **Finalize draft** to replace the
+   rendered texture. Reload the landscape to load the rendered version. Geometry outside edited
    houses keeps its existing appearance.
 
 The left column has two stacked views: an isolated house above and the same
@@ -100,25 +100,38 @@ Photo alignment stays upright, independent of atlas placement or rotation. Every
 face, including currently untextured faces, receives its permanent allocation.
 Completed layouts are persisted before photographs are saved and reused across
 users and restarts. Concurrent requests for one building share a preparation;
-at most two different buildings prepare simultaneously. Atlas size remains 1024².
+at most two different buildings prepare simultaneously. Atlases are 4096²; packing
+runs on a 1024² grid and scales the result, preserving its verified padding.
 
-Existing saved layouts stay unchanged until you sign in and choose **Optimize
-texture layout**. This removes duplicate geometry and rebakes retained photos
-into a new draft, preserving their physical alignment. Publish it when ready;
-the previous publication and history remain available. The atlas preview and
-coverage indicator let you inspect the result.
+Existing layouts keep their normalized UVs when moving from 1K to 4K; their old
+texture is upscaled on the next save. **Optimize texture layout** removes duplicate
+geometry and transfers the existing atlas into a newly packed draft without
+source photographs. A finalized rendered texture remains unchanged until owner
+approval. The atlas preview and coverage indicator let you inspect the result.
 
 Try the complete editing and saving workflow without live geographic downloads
 at `/house-editor.html?demo=1`. This explicitly labeled demo uses a synthetic
 gable-roof house; its lower pane has no live surroundings. It does not alter a
 real building in the landscape.
 
-Original images, alignment, prepared UV layouts, users, draft history, and 1024² JPEG
-atlases are stored under `.local/house-textures/`, excluded from Git. Back up this
-directory to retain your edits. Set `FLYTASTIC_TEXTURES` to use another persistent
-directory. Generated atlas assets use content-addressed URLs; uploads are deduplicated.
-The server continues to listen on loopback only; the contributor workflow can be
-tested with separate browser profiles/accounts on the same machine.
+The server retains two texture slots per house: **draft** and **rendered**. Matching
+slots share one JPEG file; replaced files are deleted. There is no additional
+previous-version history. Small records retain building identity, approval state,
+attribution, and frozen UV frames/source-triangle identifiers. Source photographs,
+handle coordinates, and building vertices are not stored. Geometry is reloaded
+from the pinned swisstopo source. On startup, legacy records are migrated: retained
+texture pixels are preserved and old photo assets, geometry snapshots, accounts,
+and obsolete versions are removed.
+
+Storage defaults to `.local/house-textures/`, excluded from Git. Set
+`FLYTASTIC_TEXTURES` to choose another persistent directory. Owner access uses
+`FLYTASTIC_OWNER_KEY`, configured by the hosting owner, or an automatically
+generated `owner-key` file inside the storage directory. Enter that key under
+**Owner controls** to unlock **Finalize draft** and the review queue. No contributor
+accounts, including a special `root` account, are needed. Owner sessions expire
+after a day or server restart. Keep the key private; it is never served as an asset.
+The server still listens on loopback only; Cloudflare deployment requires a
+separate Workers API/storage adaptation.
 
 The first version uses exact revisioned tile/part/feature identities, connected
 planar triangle groups, optimized polygon packing, manual perspective alignment,
@@ -128,8 +141,7 @@ without braces. Clicking either component opens the same geometry and atlas.
 The landscape replacement hides every member of the group. It supports non-convex planar faces and preserves
 holes using the original triangles. There is no automatic migration when source
 geometry changes. Current limits are 50,000 triangles / 800 faces per building
-and 16 resident custom building models; large buildings may need a larger atlas
-in a future version. Unused islands use neutral wall/roof colors. Custom houses
+and 16 resident custom building models. Unused islands use neutral wall/roof colors. Custom houses
 follow the existing detail fade, terrain-cell clipping, and layer cleanup.
 
 Run `npm run test:house-textures` for the Chrome demo pipeline check. Set

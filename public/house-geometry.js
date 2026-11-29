@@ -1,5 +1,6 @@
 // Geometry and projective math shared by the editor, viewer, and tests.
-export const SIZE=1024;
+export const SIZE=4096;
+export const PACK_SIZE=1024;
 export const sub=(a,b)=>a.map((v,i)=>v-b[i]);
 export const dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
 export const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
@@ -33,7 +34,7 @@ export function atlasToFace(face,p) {
   return [u*face.width,v*face.height];
 }
 
-export function prepareHouse(triangles) {
+export function prepareHouse(triangles,size=SIZE) {
   if(!triangles.length||triangles.length>50000)throw Error('Building is empty or too complex (50,000 triangles maximum).');
   const origin=triangles[0].points[0];
   const mesh=triangles.map(t=>({...t,points:t.points.map(p=>sub(p,origin))})).filter(t=>Math.hypot(...cross(sub(t.points[1],t.points[0]),sub(t.points[2],t.points[0])))>1e-5);
@@ -76,17 +77,25 @@ export function prepareHouse(triangles) {
     for(const f of ordered) {
       const w0=Math.ceil(f.width*scale)+padding*2,h0=Math.ceil(f.height*scale)+padding*2;
       const choices=[{w:w0,h:h0,rotation:0},{w:h0,h:w0,rotation:90}];
-      const choose=()=>choices.filter(c=>x+c.w<=SIZE&&y+c.h<=SIZE).sort((a,b)=>Math.max(row,a.h)-Math.max(row,b.h)||a.rotation-b.rotation)[0];
+      const choose=()=>choices.filter(c=>x+c.w<=size&&y+c.h<=size).sort((a,b)=>Math.max(row,a.h)-Math.max(row,b.h)||a.rotation-b.rotation)[0];
       let choice=choose();if(!choice){x=0;y+=row;row=0;choice=choose();}if(!choice)return false;
       const {w,h,rotation}=choice;
       if(save)f.rect={x:x+padding,y:y+padding,w:w-padding*2,h:h-padding*2,rotation};
       x+=w;row=Math.max(row,h);
     }return true;
   }
-  let low=0,high=SIZE/Math.max(...faces.map(f=>Math.max(f.width,f.height)));
+  let low=0,high=size/Math.max(...faces.map(f=>Math.max(f.width,f.height)));
   if(!pack(0))throw Error('Too many faces to fit atlas.');
   for(let i=0;i<30;i++){const mid=(low+high)/2;if(pack(mid))low=mid;else high=mid;}pack(low,true);
-  return {version:2,size:SIZE,origin,mesh,faces};
+  return {version:2,size,gutter:4,origin,mesh,faces};
+}
+
+// Scaling the atlas leaves normalized UVs and photo coordinates unchanged.
+export function resizeHouse(house,size=SIZE) {
+  if(house.size===size)return house;
+  const scale=size/house.size,next=structuredClone(house);next.size=size;next.gutter=(house.gutter??(house.version>=3?3:4))*scale;
+  for(const f of next.faces){for(const key of ['x','y','w','h'])f.rect[key]*=scale;if(f.atlasTransform)f.atlasTransform=f.atlasTransform.map(v=>v*scale);}
+  return next;
 }
 
 export function uprightHouse(previous) {
@@ -186,7 +195,7 @@ export function houseGltf(house,image) {
     const points=house.mesh[index].points,n=unit(cross(sub(points[1],points[0]),sub(points[2],points[0])));
     points.forEach((p,j)=>{
       positions.push(...p);normals.push(...n);p.forEach((v,k)=>{min[k]=Math.min(min[k],v);max[k]=Math.max(max[k],v);});
-      const q=faceToAtlas(face,face.points[i][j]);uv.push(q[0]/SIZE,q[1]/SIZE);
+      const q=faceToAtlas(face,face.points[i][j]);uv.push(q[0]/house.size,q[1]/house.size);
     });
   });
   const arrays=[new Float32Array(positions),new Float32Array(uv),new Float32Array(normals)],length=arrays.reduce((n,a)=>n+a.byteLength,0),bytes=new Uint8Array(length);

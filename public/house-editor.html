@@ -20,14 +20,15 @@
     <div id="photo-dropzone"><canvas id="alignment" width="1000" height="650" aria-label="Drop a photo here and adjust its perspective alignment handles"></canvas><span class="photo-drop-hint">Drop a photo here<br><small>JPEG, PNG or WebP · or use Choose photo</small></span></div>
     <div class="toolbar"><label>Selected handle <select id="handle"><option value="0">1 · top left</option><option value="1">2 · top right</option><option value="2">3 · bottom right</option><option value="3">4 · bottom left</option></select></label><label>X <input id="handle-x" type="number" step="1"></label><label>Y <input id="handle-y" type="number" step="1"></label></div>
     <label>Photo source / attribution <input id="provenance" maxlength="2000" placeholder="For example: own photo, November 2026"></label>
-    <div class="toolbar actions"><button id="save" class="primary" disabled>Save draft</button><button id="publish" disabled>Publish latest</button><button id="reload">Reload saved</button><span id="revision"></span></div>
+    <div class="toolbar actions"><button id="save" class="primary" disabled>Save draft</button><button id="publish" disabled>Finalize draft</button><button id="reload">Reload draft</button><span id="revision"></span></div>
     <p id="status" role="status" aria-live="polite">Loading building…</p>
-    <details><summary>Account and collaboration</summary><p id="account-note">The first registered account owns this local workshop. Later accounts can submit drafts; the owner reviews and publishes.</p>
-      <form id="account"><label>Name <input id="name" autocomplete="username" required minlength="2" maxlength="40"></label><label>Password <input id="password" type="password" autocomplete="current-password" required minlength="8" maxlength="256"></label><button name="action" value="login">Sign in</button><button name="action" value="register">Create account</button></form><button id="logout">Sign out</button>
+    <details><summary>Owner controls</summary><p>Everyone can contribute without an account. Only the hosting owner can finalize drafts.</p>
+      <form id="owner-access"><label>Owner key <input id="owner-key" type="password" autocomplete="current-password" required></label><button>Unlock owner controls</button></form>
+      <div id="owner-review" hidden><button id="reviews-load">Refresh review queue</button><span id="review-count"></span><ol id="reviews"></ol></div><button id="logout" hidden>Lock owner controls</button>
     </details>
-    <details><summary>History and rollback</summary><button id="history-load">Refresh history</button><ol id="history"></ol></details>
-    <details><summary>Atlas preview</summary><img id="atlas-preview" alt="Current 1024 by 1024 building atlas"></details>
-    <p class="small">Edits are tied to this exact swisstopo geometry revision. Originals and alignment are retained. Only published revisions appear in the landscape.</p>
+    <details><summary>Draft and rendered texture</summary><button id="history-load">Refresh versions</button><ol id="history"></ol></details>
+    <details><summary>Atlas preview</summary><img id="atlas-preview" alt="Current 4096 by 4096 building atlas"></details>
+    <p class="small">Only the draft and rendered textures are retained, with their UV mapping. Photos stay in your browser. Until the first owner approval, saves appear provisionally in Flytastic.</p>
   </section>
 </main>
 <script src="/vendor/cesium/Cesium.js"></script><script type="module" src="/house-editor.js"></script>

@@ -105,7 +105,7 @@ self.onmessage=async({data})=>{
   if(data.type==='extract') {
     try {
       if(!data.tile.url.startsWith('https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/'))throw Error('Unexpected building source');
-      const buffer=await response(data.tile.url,undefined,DETAIL.maxBytes);
+      const buffer=data.buffer||await response(data.tile.url,undefined,DETAIL.maxBytes);
       const triangles=await buildingSamples(buffer,data.tile.frame,draco,data.tile.upAxis,{part:data.part,feature:data.feature});
       const source=resolveBuildingSource(buffer,data);
       self.postMessage({type:'extracted',id:data.id,triangles,source});

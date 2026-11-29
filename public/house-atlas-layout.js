@@ -12,29 +12,30 @@ export function rasterTriangle(points,visit,size=SIZE) {
   }
 }
 export function validateAtlasLayout(house,{gutter=0}={}) {
-  const owners=new Int32Array(SIZE*SIZE);owners.fill(-1);const counts=new Uint32Array(house.faces.length);let used=0;
+  const size=Math.min(house.size||SIZE,1024),ratio=size/(house.size||SIZE);gutter=Math.ceil(gutter*ratio);
+  const owners=new Int32Array(size*size);owners.fill(-1);const counts=new Uint32Array(house.faces.length);let used=0;
   house.faces.forEach((face,id)=>{
     if(face.atlasTransform) {
       const m=face.atlasTransform;
       if(m.length!==6||!m.every(Number.isFinite)||Math.abs(m[0]*m[4]-m[1]*m[3])<1e-9)throw Error('Invalid atlas transform.');
       const a=Math.hypot(m[0],m[3]),b=Math.hypot(m[1],m[4]);
-      if(Math.abs(m[0]*m[1]+m[3]*m[4])>a*b*.005||(Math.max(a,b)/Math.min(a,b)>1.02&&Math.abs(a-b)*Math.min(face.width,face.height)>1.5))throw Error('Atlas mapping stretches a face.');
+      if(Math.abs(m[0]*m[1]+m[3]*m[4])>a*b*.005||(Math.max(a,b)/Math.min(a,b)>1.02&&Math.abs(a-b)*ratio*Math.min(face.width,face.height)>1.5))throw Error('Atlas mapping stretches a face.');
     }
     for(const triangle of face.points) {
-      const points=triangle.map(p=>faceToAtlas(face,p));
-      if(points.some(p=>p.some(v=>!Number.isFinite(v)||v<-.01||v>SIZE+.01)))throw Error('UV face extends outside the atlas.');
-      rasterTriangle(points,(x,y)=>{const at=y*SIZE+x,old=owners[at];if(old>=0&&old!==id)throw Error('UV faces overlap.');if(old<0){owners[at]=id;counts[id]++;used++;}});
+      const points=triangle.map(p=>faceToAtlas(face,p).map(v=>v*ratio));
+      if(points.some(p=>p.some(v=>!Number.isFinite(v)||v<-.01||v>size+.01)))throw Error('UV face extends outside the atlas.');
+      rasterTriangle(points,(x,y)=>{const at=y*size+x,old=owners[at];if(old>=0&&old!==id)throw Error('UV faces overlap.');if(old<0){owners[at]=id;counts[id]++;used++;}},size);
     }
   });
   if(gutter) {
     const reserved=owners.slice();
-    for(let y=0;y<SIZE;y++)for(let x=0;x<SIZE;x++) {
-      const id=owners[y*SIZE+x];if(id<0)continue;
-      if(x>0&&x<SIZE-1&&y>0&&y<SIZE-1&&owners[y*SIZE+x-1]===id&&owners[y*SIZE+x+1]===id&&owners[(y-1)*SIZE+x]===id&&owners[(y+1)*SIZE+x]===id)continue;
-      for(let yy=Math.max(0,y-gutter);yy<=Math.min(SIZE-1,y+gutter);yy++)for(let xx=Math.max(0,x-gutter);xx<=Math.min(SIZE-1,x+gutter);xx++) {
-        const at=yy*SIZE+xx,old=reserved[at];if(old>=0&&old!==id)throw Error('UV faces have insufficient padding.');reserved[at]=id;
+    for(let y=0;y<size;y++)for(let x=0;x<size;x++) {
+      const id=owners[y*size+x];if(id<0)continue;
+      if(x>0&&x<size-1&&y>0&&y<size-1&&owners[y*size+x-1]===id&&owners[y*size+x+1]===id&&owners[(y-1)*size+x]===id&&owners[(y+1)*size+x]===id)continue;
+      for(let yy=Math.max(0,y-gutter);yy<=Math.min(size-1,y+gutter);yy++)for(let xx=Math.max(0,x-gutter);xx<=Math.min(size-1,x+gutter);xx++) {
+        const at=yy*size+xx,old=reserved[at];if(old>=0&&old!==id)throw Error('UV faces have insufficient padding.');reserved[at]=id;
       }
     }
   }
-  return {coverage:used/(SIZE*SIZE),pixels:Array.from(counts)};
+  return {coverage:used/(size*size),pixels:Array.from(counts,v=>Math.round(v/(ratio*ratio)))};
 }

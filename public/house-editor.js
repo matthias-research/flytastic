@@ -1,7 +1,9 @@
-import {frameCorners,homography,project,pickFace,loadHouseModel,sub,remapFaceEdits,faceSignature,faceBoundaryEdges} from './house-geometry.js';
+import {frameCorners,homography,project,pickFace,loadHouseModel,sub,remapFaceEdits,faceToAtlas,faceSignature,faceBoundaryEdges} from './house-geometry.js';
 import {bakeAtlas,readImage} from './house-atlas.js';
 import {createHouseViews} from './house-views.js';
 import {sourceKey} from './house-source.js';
+import {compactHouse,expandHouse} from './house-layout.js';
+import {extractBuilding,demoTriangles} from './house-building.js';
 
 const $=id=>document.getElementById(id),C=window.Cesium,canvas=$('alignment'),ctx=canvas.getContext('2d');
 const api='/api/house-textures';
@@ -10,24 +12,32 @@ let view={scale:1,x:0,y:0},drag;
 let launchView;
 let photoLoad=0,loadingPhoto=false;
 let photoSession=0,selectionVersion=0;const workingAlignments=new Map();
+let geometryKey,geometryPromise;
+function geometryFor(selected) {
+  const key=sourceKey(selected);
+  if(key!==geometryKey){geometryKey=key;geometryPromise=extractBuilding(selected).then(r=>r.triangles);}
+  return geometryPromise;
+}
 const face=()=>house?.faces.find(f=>f.id===faceId);
 const message=(text,error=false)=>{$('status').textContent=text;$('status').dataset.error=error;};
 async function request(route='',data,method='POST') {
   const response=await fetch(api+route,data===undefined?{}:{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
-  const result=await response.json();if(!response.ok)throw Error(result.error||'Request failed.');return result;
+  const result=await response.json();if(!response.ok)throw Error(result.error||'Request failed.');
+  if(result?.house?.compact)result.house=expandHouse(result.house,await geometryFor(result.source||source));return result;
 }
 const guard=fn=>async(...args)=>{try{await fn(...args);}catch(e){message(e.message,true);}};
 const asData=blob=>new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(Error('Could not read image.'));r.readAsDataURL(blob);});
 function controls() {
-  $('save').disabled=!house||!user||!image||busy||loadingPhoto||Boolean(record&&record.revision!==record.latest);
-  $('publish').disabled=user?.role!=='owner'||!record||busy;
+  $('save').disabled=!house||!image||busy||loadingPhoto||Boolean(record&&(record.slot!=='draft'||record.revision!==record.latest));
+  $('publish').disabled=!user||!record||!record.pendingReview||record.slot!=='draft'||busy;
   $('faces').disabled=busy;
-  $('publish').textContent=record?`Publish revision ${record.revision}`:'Publish latest';
-  $('identity').textContent=user?`${user.name} · ${user.role}`:'Sign in to save';
-  $('revision').textContent=record?`Draft ${record.revision} · published ${record.published||'none'}`:'Not saved';
+  $('publish').textContent='Finalize draft';
+  $('identity').textContent=user?'Hosting owner':'Everyone can contribute';
+  $('revision').textContent=record?`${record.slot==='rendered'?'Rendered':'Draft'} ${record.revision} · ${record.finalized?'finalized':'provisional'}${record.pendingReview?' · awaiting review':''}`:'Not saved';
   $('logout').hidden=!user;
   $('upgrade-uvs').hidden=!house||house.version>=3;
-  $('upgrade-uvs').disabled=!user||!record||busy||record.revision!==record.latest;
+  $('upgrade-uvs').disabled=!record||busy||record.slot!=='draft'||record.revision!==record.latest;
+  $('owner-access').hidden=Boolean(user);$('owner-review').hidden=!user;
 }
 const viewer=new C.Viewer('building-view',{globe:false,baseLayer:false,baseLayerPicker:false,geocoder:false,homeButton:false,sceneModePicker:false,navigationHelpButton:false,animation:false,timeline:false,fullscreenButton:false,infoBox:false,selectionIndicator:false,skyBox:false,skyAtmosphere:false});
 viewer.scene.backgroundColor=C.Color.fromCssColorString('#223b44');viewer.scene.screenSpaceCameraController.minimumZoomDistance=1;
@@ -55,7 +65,7 @@ function syncHandle() {
 }
 function draw() {
   $('photo-dropzone').classList.toggle('has-photo',Boolean(image));
-  ctx.clearRect(0,0,canvas.width,canvas.height);if(!image)return;
+  ctx.clearRect(0,0,canvas.width,canvas.height);if(!image){syncHandle();return;}
   ctx.save();ctx.translate(view.x,view.y);ctx.scale(view.scale,view.scale);ctx.drawImage(image,0,0);
   if(handles) {
     try {
@@ -78,15 +88,10 @@ async function selectFace(selected,reset=false) {
   if(reset){workingAlignments.clear();photoLoad++;photoSession++;loadingPhoto=false;image=imageUrl=handles=undefined;$('provenance').value='';}
   else rememberAlignment();
   const selection=++selectionVersion;faceId=selected;$('faces').value=selected;$('photo').value='';outline();
-  const edit=record?.edits?.[selected],working=workingAlignments.get(selected);
+  const working=workingAlignments.get(selected);
   if(image) {
     if(working?.photoSession===photoSession){handles=structuredClone(working.handles);view={...working.view};$('provenance').value=working.provenance;dirty=working.dirty;}
-    else if(edit?.image===imageUrl){handles=structuredClone(edit.handles);$('provenance').value=edit.provenance||'';dirty=false;}
     else dirty=true;
-  }else if(edit&&!loadingPhoto) {
-    const generation=photoLoad,loaded=await readImage(edit.image);
-    if(selection!==selectionVersion||generation!==photoLoad)return;
-    imageUrl=edit.image;image=loaded;photoSession++;handles=structuredClone(edit.handles);$('provenance').value=edit.provenance||'';dirty=false;fit();
   }else dirty=false;
   draw();controls();
   message(image?'Adjust this face freely. Save applies only this face to the house texture.':'Choose or drop a photo, select a face, and adjust its alignment. The texture changes only when you save.');
@@ -151,48 +156,53 @@ for(const key of ['handle-x','handle-y'])$(key).onchange=guard(()=>{
 $('provenance').oninput=()=>{dirty=true;controls();};
 $('fit').onclick=fit;$('reset-alignment').onclick=resetHandles;$('reset-view').onclick=()=>house&&resetView();
 $('save').onclick=guard(async()=>{
-  if(busy||loadingPhoto||!image)return;if(record&&record.revision!==record.latest)throw Error('Reload saved before editing an older revision.');busy=true;controls();message('Baking and saving original, alignment, and atlas…');
+  if(busy||loadingPhoto||!image)return;if(record&&(record.slot!=='draft'||record.revision!==record.latest))throw Error('Reload the draft before editing.');busy=true;controls();message('Baking and saving the 4K draft texture…');
   try {
-    const edits={...record?.edits,[faceId]:{image:imageUrl,handles}},baked=await bakeAtlas(house,edits);
-    const original=imageUrl.startsWith('data:')?imageUrl:await asData(await (await fetch(imageUrl)).blob());
-    record=await request(`/${id}/save`,{source,house,face:faceId,handles,image:original,atlas:baked.toDataURL('image/jpeg',.92),baseRevision:record?.latest||0,provenance:$('provenance').value});
-    dirty=false;imageUrl=record.edits[faceId].image;rememberAlignment();await updateSavedTexture();history.replaceState(null,'',`/house-editor.html?id=${id}`);message(user.role==='owner'?'Draft saved. Publish this revision to show it in Flytastic.':'Draft submitted. Share this page address with the owner for review.');
+    const baked=await bakeAtlas(house,{[faceId]:{image:imageUrl,handles}},undefined,record?.atlas);
+    record=await request(`/${id}/save`,{source,house:compactHouse(house),face:faceId,atlas:baked.toDataURL('image/jpeg',.92),baseRevision:record?.latest||0,provenance:$('provenance').value});
+    dirty=false;rememberAlignment();await updateSavedTexture();history.replaceState(null,'',`/house-editor.html?id=${id}`);
+    message(record.finalized?'Draft saved for owner review. Flytastic keeps the finalized texture.':'Draft saved and shown provisionally in Flytastic, awaiting owner review.');
+    if(user)refreshReviews().catch(()=>{});
   }finally{busy=false;controls();}
 });
 async function publish(revision) {
-  await request(`/${id}/publish`,{revision,baseRevision:record.latest});record.published=revision;controls();message(`Revision ${revision} published. Reload the landscape to see it.`);
+  if(busy)return;busy=true;controls();try{record=await request(`/${id}/publish`,{revision,baseRevision:record.latest});controls();message('Draft finalized. Flytastic will render this texture.');await refreshReviews();}finally{busy=false;controls();}
 }
 $('publish').onclick=guard(()=>publish(record.revision));
 $('upgrade-uvs').onclick=guard(async()=>{
   if(busy||!record||record.revision!==record.latest)return;
-  busy=true;controls();message('Optimizing texture space and preserving saved photographs…');
+  busy=true;controls();message('Optimizing texture space and transferring the saved texture…');
   try {
-    const selected=faceSignature(house,face()),prepared=await prepareLayout({source,upgrade:true,baseRevision:record.latest});
-    const next=prepared.house,edits=remapFaceEdits(house,next,record.edits),baked=await bakeAtlas(next,edits);
-    record=await request(`/${id}/layout`,{house:next,baseRevision:record.latest,atlas:baked.toDataURL('image/jpeg',.92)});
+    const selected=faceSignature(house,face()),prepared=await prepareLayout({source,triangles:await geometryFor(source),upgrade:true,baseRevision:record.latest});
+    const atlasImage=await readImage(record.atlas),scale=atlasImage.width/house.size;
+    const existing=Object.fromEntries(house.faces.map(f=>[f.id,{image:record.atlas,handles:frameCorners(f).map(p=>faceToAtlas(f,p).map(v=>v*scale))}]));
+    const next=prepared.house,edits=remapFaceEdits(house,next,existing),baked=await bakeAtlas(next,edits);
+    record=await request(`/${id}/layout`,{house:compactHouse(next),baseRevision:record.latest,atlas:baked.toDataURL('image/jpeg',.92)});
     house=record.house;faceId=house.faces.find(f=>faceSignature(house,f)===selected)?.id||house.faces[0].id;populateFaces();
   }finally{busy=false;controls();}
-  await selectFace(faceId,true);await updateSavedTexture();message('Optimized layout saved as a new draft. Existing photo alignment has been preserved; publish when ready.');
+  await selectFace(faceId,true);await updateSavedTexture();message('Optimized draft saved. Existing texture transferred to the new layout.');
 });
 $('reload').onclick=guard(async()=>{
   if(!house){await boot();return;}
   const next=await request(`/${id}`);if(next){record=next;house=next.house;populateFaces();}await selectFace(faceId,true);await updateSavedTexture();
 });
-$('account').onsubmit=guard(async e=>{
-  e.preventDefault();const action=e.submitter?.value||'login',result=await request(`/${action}`,{name:$('name').value,password:$('password').value});user=result.user;$('password').value='';controls();message(`Signed in as ${user.name}.`);
-  if(!house){await boot();return;}
-  const latest=await request(`/${id}`);if(latest){record=latest;house=record.house;populateFaces();await selectFace(faceId);await updateSavedTexture();}
+$('owner-access').onsubmit=guard(async e=>{
+  e.preventDefault();const result=await request('/owner/login',{key:$('owner-key').value});user=result.user;$('owner-key').value='';controls();await refreshReviews();message('Owner controls unlocked. Review the draft before finalizing.');
 });
-$('logout').onclick=guard(async()=>{await request('/logout',{});user=null;controls();message('Signed out.');});
+$('logout').onclick=guard(async()=>{await request('/logout',{});user=null;controls();$('reviews').replaceChildren();message('Owner controls locked. You can continue contributing.');});
+async function refreshReviews() {
+  if(!user)return;const pending=await request('/reviews');$('reviews').replaceChildren();
+  for(const item of pending){const li=document.createElement('li'),link=document.createElement('a');link.href=`/house-editor.html?id=${item.id}`;link.textContent=`Draft ${item.latest} · ${item.finalized?'new changes':'provisional'} · ${new Date(item.date).toLocaleString()}`;li.append(link);$('reviews').append(li);}
+  $('review-count').textContent=`${pending.length} draft${pending.length===1?'':'s'} awaiting review`;
+}
+$('reviews-load').onclick=guard(refreshReviews);
 $('history-load').onclick=guard(async()=>{
   const history=await request(`/${id}/history`);$('history').replaceChildren();
-  for(const r of history.revisions){const li=document.createElement('li');li.textContent=`${r.revision===history.published?'Published · ':''}Revision ${r.revision} · ${r.author} · ${new Date(r.date).toLocaleString()}`;
+  for(const r of history.revisions){const li=document.createElement('li');li.textContent=`${r.slot==='draft'?'Draft':history.finalized?'Finalized':'Provisional'} · revision ${r.revision} · ${new Date(r.date).toLocaleString()}`;
     const inspect=document.createElement('button');inspect.textContent='Review';inspect.onclick=guard(async()=>{
-      record=await request(`/${id}?revision=${r.revision}`);house=record.house;populateFaces();await selectFace(faceId,true);await updateSavedTexture();message(`Reviewing revision ${r.revision}. Reload saved before making a new edit.`);
-      // Historical records may be reviewed/published, but cannot create a draft over newer work.
-      $('save').disabled=r.revision!==record.latest;
+      record=await request(`/${id}?slot=${r.slot}`);house=record.house;populateFaces();if(!face())faceId=house.faces[0].id;await selectFace(faceId,true);await updateSavedTexture();message(r.slot==='draft'?'Reviewing the current draft.':'Reviewing the rendered texture. Reload draft to make changes.');
     });li.append(inspect);
-    if(user?.role==='owner'){const button=document.createElement('button');button.textContent='Publish / roll back';button.onclick=guard(()=>publish(r.revision));li.append(button);}$('history').append(li);
+    $('history').append(li);
   }
 });
 const picker=new C.ScreenSpaceEventHandler(viewer.canvas);
@@ -205,24 +215,6 @@ function populateFaces() {
   for(const f of house.faces){const o=document.createElement('option');o.value=f.id;o.textContent=`${f.id} · ${f.width.toFixed(1)} × ${f.height.toFixed(1)} m`;$('faces').append(o);}
   $('building-info').textContent=`${house.faces.length} faces · ${house.optimization?`${Math.round(house.optimization.coverage*100)}% texture coverage`:house.version>=2?'upright UVs':'legacy UVs'}`;
 }
-function demo() {
-  const matrix=C.Transforms.eastNorthUpToFixedFrame(C.Cartesian3.fromDegrees(8.54,47.37,420));
-  const p=[[-6,-5,0],[6,-5,0],[6,5,0],[-6,5,0],[-6,-5,8],[6,-5,8],[6,5,8],[-6,5,8],[0,-5,12],[0,5,12]];
-  const triangles=[];
-  for(const ids of [[0,1,5],[0,5,4],[4,5,8],[2,3,7],[2,7,6],[6,7,9],[1,2,6],[1,6,5],[3,0,4],[3,4,7],[4,8,9],[4,9,7],[8,5,6],[8,6,9]])triangles.push({points:ids.map(i=>{const v=C.Matrix4.multiplyByPoint(matrix,new C.Cartesian3(...p[i]),new C.Cartesian3());return [v.x,v.y,v.z];}),color:[.65,.63,.58]});
-  return triangles;
-}
-async function extractBuilding(selected) {
-  message('Extracting the complete swisstopo building…');const worker=new Worker('/near-detail-worker.js',{type:'module'});
-  try {
-    return await new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>reject(Error('Building extraction timed out.')),60000);
-      worker.onmessage=({data})=>{if(data.type!=='extracted')return;clearTimeout(timer);data.error?reject(Error(data.error)):resolve(data);};
-      worker.onerror=e=>{clearTimeout(timer);reject(Error(e.message));};
-      worker.postMessage({type:'extract',id:1,...selected});
-    });
-  }finally{worker.terminate();}
-}
 async function prepareLayout(data) {
   let finished=false;
   message('Preparing a high-quality texture layout. This runs once for each house…');
@@ -232,17 +224,18 @@ async function prepareLayout(data) {
 async function boot() {
   ({user}=await request('/session'));controls();
   const query=new URLSearchParams(location.search);
-  if(query.has('id')){id=query.get('id');record=await request(`/${id}`);if(!record)throw Error('No published building found. Sign in below to review a draft.');source=record.source;house=record.house;}
+  if(query.has('id')){id=query.get('id');record=await request(`/${id}`);if(!record)throw Error('No saved texture found.');source=record.source;house=record.house;}
   else {
     const isDemo=query.has('demo');
     const selected=isDemo?{tile:{url:'https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/v1/20260520/demo.b3dm',frame:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],upAxis:'Z'},part:0,feature:0}:JSON.parse(decodeURIComponent(location.hash.slice(1)));
     ({view:launchView,...source}=selected);
     let extracted;
-    if(!isDemo){extracted=await extractBuilding(source);source=extracted.source;}
+    if(!isDemo){message('Loading the source building from swisstopo…');extracted=await extractBuilding(source);source=extracted.source;}
+    geometryKey=sourceKey(source);geometryPromise=Promise.resolve(isDemo?demoTriangles(C):extracted.triangles);
     id=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(sourceKey(source)))),v=>v.toString(16).padStart(2,'0')).join('');
     record=await request(`/${id}`);
     if(record)house=record.house;
-    else house=(await prepareLayout({source,triangles:isDemo?demo():extracted.triangles})).house;
+    else house=(await prepareLayout({source,triangles:await geometryFor(source)})).house;
     if(isDemo)document.querySelector('header strong').textContent='House texture workshop · demo house';
   }
   populateFaces();views.start(house,source,id,launchView);
@@ -250,6 +243,8 @@ async function boot() {
   const clicked=launchView?.rayDirection&&launchView?.position?pickFace(house,sub(launchView.position,house.origin),launchView.rayDirection):undefined;
   await selectFace(clicked||largest.id,true);await updateSavedTexture();resetView();
   window.houseWorkshop={get state(){return {id,house,record,faceId,handles,user,dirty,views:views.state};},selectFace,preview:updateSavedTexture,viewer,landscape:views.landscape};
+  if(user)await refreshReviews();
 }
-window.addEventListener('pagehide',()=>{previewVersion++;picker.destroy();views.dispose();viewer.destroy();});
+const reviewPoll=setInterval(()=>{if(user&&!busy&&!document.hidden)refreshReviews().catch(()=>{});},30000);
+window.addEventListener('pagehide',()=>{clearInterval(reviewPoll);previewVersion++;picker.destroy();views.dispose();viewer.destroy();});
 guard(boot)();

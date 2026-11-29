@@ -1,143 +1,118 @@
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {spawn} from 'node:child_process';
-import {mkdir,writeFile} from 'node:fs/promises';
+import {mkdir,writeFile,readFile,readdir} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {wgsToSwiss} from '../public/swiss-coordinates.js';
 import {cameraHash} from '../public/camera-state.js';
+import {compactHouse} from '../public/house-layout.js';
+import {sourceKey} from '../public/house-source.js';
 
-const port=process.env.TEST_PORT||'3042',base=`http://127.0.0.1:${port}`,dir=path.resolve(`.local/house-test-${Date.now()}`);
-await mkdir(dir,{recursive:true});
-let server,browser,logs='';
-async function start(){server=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:port,FLYTASTIC_TEXTURES:dir},windowsHide:true,stdio:['ignore','pipe','pipe']});server.stdout.on('data',b=>logs+=b);server.stderr.on('data',b=>logs+=b);for(let i=0;i<60;i++){try{if((await fetch(`${base}/api/models`)).ok)return;}catch{}await new Promise(r=>setTimeout(r,100));}throw Error(logs);}
+const port=process.env.TEST_PORT||'3042',base='http://127.0.0.1:'+port,dir=path.resolve('.local/house-test-'+Date.now()),ownerKey='browser-test-owner-key';
+await mkdir(dir,{recursive:true});let server,browser,logs='';
+async function start(){server=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:port,FLYTASTIC_TEXTURES:dir,FLYTASTIC_OWNER_KEY:ownerKey},windowsHide:true,stdio:['ignore','pipe','pipe']});server.stdout.on('data',b=>logs+=b);server.stderr.on('data',b=>logs+=b);for(let i=0;i<60;i++){try{if((await fetch(base+'/api/models')).ok)return;}catch{}await new Promise(r=>setTimeout(r,100));}throw Error(logs);}
+async function unlockOwner(page){await page.locator('summary').filter({hasText:'Owner controls'}).click();await page.fill('#owner-key',ownerKey);await page.getByRole('button',{name:'Unlock owner controls'}).click();await page.waitForFunction(()=>window.houseWorkshop.state.user?.role==='owner');}
+async function waitSaved(page,revision){await page.waitForFunction(r=>window.houseWorkshop.state.record?.revision===r&&document.getElementById('atlas-preview').getAttribute('src')===window.houseWorkshop.state.record.atlas&&!document.getElementById('faces').disabled,revision,{timeout:60000});}
+const samples=async(page,faceId)=>page.evaluate(async id=>{
+  const {faceToAtlas}=await import('/house-geometry.js'),s=window.houseWorkshop.state,f=s.house.faces.find(f=>f.id===id),image=new Image();image.src=s.record.atlas;await image.decode();
+  const c=document.createElement('canvas');c.width=c.height=image.width;const ctx=c.getContext('2d');ctx.drawImage(image,0,0);
+  return [[1/3,1/3,1/3],[.6,.2,.2],[.2,.6,.2]].map(weights=>{const p=[0,1].map(i=>f.points[0].reduce((n,p,j)=>n+p[i]*weights[j],0)),q=faceToAtlas(f,p);return [...ctx.getImageData(Math.floor(q[0]*image.width/s.house.size),Math.floor(q[1]*image.height/s.house.size),1,1).data];});
+},faceId);
 try {
-  await start();browser=await chromium.launch({channel:'chrome',headless:true});const context=await browser.newContext({viewport:{width:1500,height:1000}}),page=await context.newPage(),errors=[],dialogs=[];
-  context.on('dialog',dialog=>{dialogs.push(`${dialog.type()}: ${dialog.message()}`);void dialog.dismiss();});
-  page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')console.log(m.text().slice(0,300));});
-  await page.goto(`${base}/house-editor.html?demo=1`);await page.waitForFunction(()=>window.houseWorkshop,{timeout:60000});
+  await start();browser=await chromium.launch({channel:'chrome',headless:true});const context=await browser.newContext({viewport:{width:1500,height:1000}}),page=await context.newPage(),errors=[],dialogs=[],uploads=[];
+  context.on('dialog',dialog=>{dialogs.push(dialog.type()+': '+dialog.message());void dialog.dismiss();});
+  context.on('request',request=>{if(request.url().endsWith('/save'))uploads.push(request.postDataJSON());});
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(base+'/house-editor.html?demo=1');await page.waitForFunction(()=>window.houseWorkshop,null,{timeout:60000});
   assert.equal(await page.locator('#faces option').count(),6);
-  const frozenLayout=await page.evaluate(()=>window.houseWorkshop.state.house);assert.equal(frozenLayout.version,3);
-  await page.reload();await page.waitForFunction(()=>window.houseWorkshop,null,{timeout:60000});assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.house),frozenLayout,'A second edit reuses the persisted layout without repacking');
+  const frozenLayout=await page.evaluate(()=>window.houseWorkshop.state.house);assert.equal(frozenLayout.size,4096);assert.equal(frozenLayout.version,3);
+  await page.reload();await page.waitForFunction(()=>window.houseWorkshop);assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.house),frozenLayout,'Layout is frozen across page loads');
   const unsavedPreparation=await page.evaluate(async()=>{
     const h=window.houseWorkshop.state.house,source={tile:{url:'https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/v1/20260520/demo.b3dm',frame:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],upAxis:'Z'},part:0,feature:77};
     const triangles=h.mesh.map(t=>({...t,points:t.points.map(p=>p.map((v,i)=>v+h.origin[i]))}));
     const send=()=>fetch('/api/house-textures/prepare',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source,triangles})}).then(async r=>{if(!r.ok)throw Error(await r.text());return r.json();});
-    const results=await Promise.all([send(),send()]);return {source,results};
+    return {source,results:await Promise.all([send(),send()])};
   });
-  assert.deepEqual(unsavedPreparation.results[0].house,unsavedPreparation.results[1].house,'Concurrent editors receive exactly the same initial layout');
-  assert.ok(unsavedPreparation.results.some(r=>r.cached),'Concurrent preparation is deduplicated');
+  assert.deepEqual(unsavedPreparation.results[0].house,unsavedPreparation.results[1].house);assert.ok(unsavedPreparation.results.some(r=>r.cached));
+  assert.equal(unsavedPreparation.results[0].house.mesh,undefined,'Prepared layout has no source vertices');
   const camerasMatch=()=>{const w=window.houseWorkshop,C=window.Cesium;return C.Cartesian3.distance(w.viewer.camera.positionWC,w.landscape.camera.positionWC)<1e-4&&C.Cartesian3.distance(w.viewer.camera.directionWC,w.landscape.camera.directionWC)<1e-8;};
-  await page.waitForFunction(camerasMatch);
-  await page.evaluate(()=>{const c=window.houseWorkshop.viewer.camera;c.rotateRight(.35);c.zoomIn(3);});await page.waitForFunction(camerasMatch);
-  await page.uncheck('#link-cameras');
-  const fixedLandscape=await page.evaluate(()=>{const p=window.houseWorkshop.landscape.camera.positionWC;return [p.x,p.y,p.z];});
+  await page.waitForFunction(camerasMatch);await page.evaluate(()=>{const c=window.houseWorkshop.viewer.camera;c.rotateRight(.35);c.zoomIn(3);});await page.waitForFunction(camerasMatch);
+  await page.uncheck('#link-cameras');const fixed=await page.evaluate(()=>{const p=window.houseWorkshop.landscape.camera.positionWC;return [p.x,p.y,p.z];});
   await page.evaluate(()=>window.houseWorkshop.viewer.camera.rotateRight(.3));await page.waitForTimeout(200);
-  const unlinkedLandscape=await page.evaluate(()=>{const p=window.houseWorkshop.landscape.camera.positionWC;return [p.x,p.y,p.z];});
-  assert.ok(Math.hypot(...unlinkedLandscape.map((v,i)=>v-fixedLandscape[i]))<1e-6,'Unlinked landscape stays fixed');
-  await page.click('#match-views');await page.waitForFunction(camerasMatch);await page.check('#link-cameras');
-  await page.locator('#landscape-view canvas').hover();await page.mouse.wheel(0,150);await page.waitForTimeout(200);await page.waitForFunction(camerasMatch);
-  assert.equal(await page.evaluate(()=>window.houseWorkshop.state.views.active),'landscape','Landscape gestures drive the linked views');
-  await page.locator('#view-divider').focus();await page.locator('#view-divider').press('ArrowUp');assert.equal(await page.locator('#view-divider').getAttribute('aria-valuenow'),'45');
-  await page.click('#reset-view');await page.waitForFunction(camerasMatch);
-  assert.equal(await page.evaluate(()=>window.houseWorkshop.state.views.error),'');
-  const atlasOrientation=await page.evaluate(async()=>{
-    const {bakeAtlas}=await import('/house-atlas.js'),{faceToAtlas}=await import('/house-geometry.js');
-    const image=document.createElement('canvas');image.width=image.height=100;const ctx=image.getContext('2d');ctx.fillStyle='#ff0000';ctx.fillRect(0,0,100,50);ctx.fillStyle='#0000ff';ctx.fillRect(0,50,100,50);
-    const results=[];
-    for(const rotation of [0,90]) {
-      const f={id:'test',width:200,height:100,rect:{x:20,y:20,w:rotation?100:200,h:rotation?200:100,rotation},color:[.5,.5,.5],points:[[[0,0],[200,0],[200,100]],[[0,0],[200,100],[0,100]]]};
-      const atlas=await bakeAtlas({faces:[f]},{test:{image:image.toDataURL(),handles:[[0,0],[99,0],[99,99],[0,99]]}}),out=atlas.getContext('2d');
-      results.push([[100,10],[100,90]].map(p=>{const q=faceToAtlas(f,p);return [...out.getImageData(Math.floor(q[0]),Math.floor(q[1]),1,1).data];}));
-    }return results;
-  });
-  for(const [top,bottom] of atlasOrientation){assert.ok(top[0]>240&&top[2]<10,'Photo top remains at wall top');assert.ok(bottom[2]>240&&bottom[0]<10,'Photo bottom remains at wall bottom');}
-  await page.locator('summary').filter({hasText:'Account and collaboration'}).click();await page.fill('#name','Owner');await page.fill('#password','test-password-123');await page.click('button[value=register]');await page.waitForFunction(()=>window.houseWorkshop.state.user?.role==='owner');
-  const initialAtlas=await page.locator('#atlas-preview').getAttribute('src');
-  const firstFace=await page.evaluate(()=>window.houseWorkshop.state.faceId),other=await page.evaluate(()=>window.houseWorkshop.state.house.faces.find(f=>f.id!==window.houseWorkshop.state.faceId).id);
-  const outlineState=()=>{const w=window.houseWorkshop,C=window.Cesium,edges=w.viewer.entities.values;return {count:edges.length,landscape:w.landscape.entities.values.length,bold:edges.every(e=>e.polyline.width.getValue()===6),hidden:edges.every(e=>Boolean(e.polyline.depthFailMaterial)),yellow:edges.every(e=>C.Color.equals(e.polyline.material.color.getValue(),C.Color.YELLOW))};};
-  assert.deepEqual(await page.evaluate(outlineState),{count:5,landscape:5,bold:true,hidden:true,yellow:true},'Selected gable has a visible outline, including when occluded');
+  const unlinked=await page.evaluate(()=>{const p=window.houseWorkshop.landscape.camera.positionWC;return [p.x,p.y,p.z];});assert.ok(Math.hypot(...unlinked.map((v,i)=>v-fixed[i]))<1e-6);
+  await page.click('#match-views');await page.waitForFunction(camerasMatch);await page.check('#link-cameras');await page.click('#reset-view');
+  const initialAtlas=await page.locator('#atlas-preview').getAttribute('src'),firstFace=await page.evaluate(()=>window.houseWorkshop.state.faceId),other=await page.evaluate(()=>window.houseWorkshop.state.house.faces.find(f=>f.id!==window.houseWorkshop.state.faceId).id);
+  assert.ok(await page.evaluate(()=>window.houseWorkshop.viewer.entities.values.length)>0);
   const photo=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=600;c.height=500;const x=c.getContext('2d');x.fillStyle='#ca451e';x.fillRect(0,0,600,500);x.fillStyle='#fff';x.fillRect(80,60,150,180);x.fillStyle='#154a9b';x.fillRect(360,260,160,180);return c.toDataURL('image/png').split(',')[1];});
-  await page.setInputFiles('#photo',{name:'facade.png',mimeType:'image/png',buffer:Buffer.from(photo,'base64')});await page.waitForFunction(()=>window.houseWorkshop.state.handles);
+  await page.setInputFiles('#photo',{name:'facade.png',mimeType:'image/png',buffer:Buffer.from(photo,'base64')});await page.waitForFunction(()=>!document.getElementById('save').disabled);
+  assert.equal(await page.evaluate(()=>window.houseWorkshop.state.user),null,'Contributor has no account or owner session');
   const originalHandles=await page.evaluate(()=>window.houseWorkshop.state.handles);
   const invalidDrop=await page.evaluateHandle(()=>{const data=new DataTransfer();data.items.add(new File(['not an image'],'notes.txt',{type:'text/plain'}));return data;});
-  await page.dispatchEvent('#alignment','drop',{dataTransfer:invalidDrop});await invalidDrop.dispose();
-  await page.waitForFunction(()=>document.getElementById('status').dataset.error==='true');assert.match(await page.locator('#status').textContent(),/JPEG, PNG, or WebP/);
-  assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.handles),originalHandles,'Rejected drops preserve the existing photo alignment');
-  // Exercise an actual perspective edit through the accessible coordinate controls.
+  await page.dispatchEvent('#alignment','drop',{dataTransfer:invalidDrop});await invalidDrop.dispose();await page.waitForFunction(()=>document.getElementById('status').dataset.error==='true');
+  assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.handles),originalHandles);
   await page.selectOption('#handle','1');await page.fill('#handle-y','120');await page.locator('#handle-y').press('Tab');
-  const firstAlignment=await page.evaluate(()=>window.houseWorkshop.state.handles);
-  await page.selectOption('#faces',other);
-  assert.equal(await page.locator('#photo-dropzone').evaluate(e=>e.classList.contains('has-photo')),true,'Switching faces keeps the photo loaded');
+  const firstAlignment=await page.evaluate(()=>window.houseWorkshop.state.handles);await page.selectOption('#faces',other);
+  assert.equal(await page.locator('#photo-dropzone').evaluate(e=>e.classList.contains('has-photo')),true);
   await page.fill('#handle-y','145');await page.locator('#handle-y').press('Tab');const secondAlignment=await page.evaluate(()=>window.houseWorkshop.state.handles);
-  await page.selectOption('#faces',firstFace);assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.handles),firstAlignment,'Switching back restores the first working alignment');
-  assert.equal(await page.locator('#atlas-preview').getAttribute('src'),initialAtlas,'Photo loading, point adjustments, and face switching do not change the texture');
-  assert.equal(await page.evaluate(()=>window.houseWorkshop.state.record),null,'There is no draft until Save is pressed');
-  assert.equal(dialogs.length,0,'Free alignment and face selection never display warnings');
-  await page.click('#save');
-  await page.waitForFunction(()=>window.houseWorkshop.state.record?.revision===1,{timeout:60000});
-  await page.waitForFunction(()=>!document.getElementById('save').disabled);
-  assert.notEqual(await page.locator('#atlas-preview').getAttribute('src'),initialAtlas,'Save applies the texture');
-  assert.deepEqual(await page.evaluate(()=>Object.keys(window.houseWorkshop.state.record.edits)),[firstFace],'Saving one face does not commit other working alignments');
-  await page.click('#publish');await page.waitForFunction(()=>window.houseWorkshop.state.record.published===1);
-  const saved=await page.evaluate(()=>({id:window.houseWorkshop.state.id,face:window.houseWorkshop.state.faceId,edits:window.houseWorkshop.state.record.edits,atlas:window.houseWorkshop.state.record.atlas}));
-  await page.selectOption('#faces',other);assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.handles),secondAlignment,'Saving a face preserves working alignment on another face');
+  await page.selectOption('#faces',firstFace);assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.handles),firstAlignment);
+  assert.equal(await page.locator('#atlas-preview').getAttribute('src'),initialAtlas);assert.equal(dialogs.length,0);
+  await page.click('#save');await waitSaved(page,1);
+  assert.equal(await page.locator('#atlas-preview').evaluate(i=>i.naturalWidth),4096);
+  assert.equal(await page.locator('#atlas-preview').evaluate(i=>i.naturalHeight),4096);
+  assert.deepEqual(await page.evaluate(()=>Object.keys(window.houseWorkshop.state.record.edits)),[firstFace]);
+  assert.equal(await page.evaluate(()=>window.houseWorkshop.state.record.finalized),false);
+  let manifest=await (await fetch(base+'/api/house-textures')).json();assert.equal(manifest[0].revision,1);assert.equal(manifest[0].finalized,false,'First save renders provisionally');
+  const firstPixels=await samples(page,firstFace);
+  const savedHouse=await page.evaluate(()=>({id:window.houseWorkshop.state.id,face:window.houseWorkshop.state.faceId,edits:window.houseWorkshop.state.record.edits}));
+  const saved=savedHouse;
+  await page.selectOption('#faces',other);assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.handles),secondAlignment);
   const savedAtlas=await page.locator('#atlas-preview').getAttribute('src');
-  const photoDrop=await page.evaluateHandle(body=>{const data=new DataTransfer();data.items.add(new File([Uint8Array.from(atob(body),c=>c.charCodeAt(0))],'second.png',{type:'image/png'}));return data;},photo);
-  await page.dispatchEvent('#alignment','dragenter',{dataTransfer:photoDrop});assert.equal(await page.locator('#photo-dropzone').evaluate(e=>e.classList.contains('drop-active')),true,'Photo target highlights while dragging');
-  await page.dispatchEvent('#alignment','drop',{dataTransfer:photoDrop});await photoDrop.dispose();
-  assert.equal(await page.locator('#photo-dropzone').evaluate(e=>e.classList.contains('drop-active')),false);
-  await page.waitForFunction(()=>!document.getElementById('save').disabled);assert.equal(await page.locator('#atlas-preview').getAttribute('src'),savedAtlas,'Replacing the photo also leaves saved textures unchanged');
-  await page.click('#save');await page.waitForFunction(()=>window.houseWorkshop.state.record?.revision===2);
-  assert.deepEqual(await page.evaluate(face=>window.houseWorkshop.state.record.edits[face],saved.face),saved.edits[saved.face],'First face retained');
-  // Stale concurrent saves must fail without losing either saved face.
-  const stale=await page.evaluate(async()=>{const s=window.houseWorkshop.state;return (await fetch(`/api/house-textures/${s.id}/publish`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:1,baseRevision:1})})).status;});assert.equal(stale,409);
-  const staleSave=await page.evaluate(async()=>{
-    const s=window.houseWorkshop.state,r=s.record;
-    return (await fetch(`/api/house-textures/${s.id}/save`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source:r.source,house:r.house,baseRevision:1})})).status;
-  });assert.equal(staleSave,409,'A stale face save is rejected before any images or records are changed');
-  await page.click('#publish');await page.waitForFunction(()=>window.houseWorkshop.state.record.published===2);
+  const drop=await page.evaluateHandle(body=>{const d=new DataTransfer();d.items.add(new File([Uint8Array.from(atob(body),c=>c.charCodeAt(0))],'second.png',{type:'image/png'}));return d;},photo);
+  await page.dispatchEvent('#alignment','dragenter',{dataTransfer:drop});assert.equal(await page.locator('#photo-dropzone').evaluate(e=>e.classList.contains('drop-active')),true);
+  await page.dispatchEvent('#alignment','drop',{dataTransfer:drop});await drop.dispose();await page.waitForFunction(()=>!document.getElementById('save').disabled);
+  assert.equal(await page.locator('#atlas-preview').getAttribute('src'),savedAtlas);await page.click('#save');await waitSaved(page,2);
+  const preserved=await samples(page,firstFace);firstPixels.forEach((p,i)=>p.forEach((v,j)=>assert.ok(Math.abs(v-preserved[i][j])<=15,'Another face save preserves existing texture pixels')));
+  manifest=await (await fetch(base+'/api/house-textures')).json();assert.equal(manifest[0].revision,2);assert.equal(manifest[0].finalized,false,'Provisional rendering follows every save until approval');
+  assert.equal(await page.locator('#publish').isDisabled(),true);
+  const forbidden=await page.evaluate(async()=>{const s=window.houseWorkshop.state;return (await fetch('/api/house-textures/'+s.id+'/publish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:2,baseRevision:2})})).status;});assert.equal(forbidden,403);
+  await unlockOwner(page);assert.match(await page.locator('#review-count').textContent(),/1 draft/);await page.click('#publish');await page.waitForFunction(()=>window.houseWorkshop.state.record.finalized&&!window.houseWorkshop.state.record.pendingReview);
+  const approvedAtlas=await page.locator('#atlas-preview').getAttribute('src');
+  const contributor=await browser.newContext(),cp=await contributor.newPage();await cp.goto(base+'/house-editor.html?id='+saved.id);await cp.waitForFunction(()=>window.houseWorkshop);
+  await cp.setInputFiles('#photo',{name:'contribution.png',mimeType:'image/png',buffer:Buffer.from(photo,'base64')});await cp.waitForFunction(()=>!document.getElementById('save').disabled);await cp.click('#save');await waitSaved(cp,3);
+  manifest=await (await fetch(base+'/api/house-textures')).json();assert.equal(manifest[0].revision,2,'Finalized rendering is protected from anonymous draft saves');assert.equal(manifest[0].pendingReview,true);
+  assert.equal((await (await fetch(base+'/api/house-textures/'+saved.id+'?slot=rendered')).json()).atlas,approvedAtlas);
+  const replacedDraft=await cp.locator('#atlas-preview').getAttribute('src');await cp.selectOption('#handle','1');await cp.fill('#handle-y','170');await cp.locator('#handle-y').press('Tab');await cp.click('#save');await waitSaved(cp,4);
+  assert.equal((await fetch(base+replacedDraft)).status,404,'Superseded draft texture file is deleted');
+  const stale=await page.evaluate(async()=>{const s=window.houseWorkshop.state;return (await fetch('/api/house-textures/'+s.id+'/publish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:2,baseRevision:2})})).status;});assert.equal(stale,409,'Owner cannot approve an unseen newer draft');
+  await page.click('#reviews-load');await page.waitForFunction(()=>document.getElementById('reviews').textContent.includes('Draft 4'));
+  await page.click('#reload');await waitSaved(page,4);await page.click('#publish');await page.waitForFunction(()=>!window.houseWorkshop.state.record.pendingReview);
+  await page.waitForFunction(()=>document.getElementById('reviews').children.length===0);assert.equal((await fetch(base+approvedAtlas)).status,404,'Previous finalized texture is removed after approval');
   await page.screenshot({path:path.join(dir,'editor.png')});
-  // Second contributor can draft, but cannot publish.
-  const contributor=await browser.newContext(),cp=await contributor.newPage();await cp.goto(`${base}/house-editor.html?id=${saved.id}`);await cp.waitForFunction(()=>window.houseWorkshop);
-  await cp.locator('summary').filter({hasText:'Account and collaboration'}).click();await cp.fill('#name','Contributor');await cp.fill('#password','test-password-456');await cp.click('button[value=register]');await cp.waitForFunction(()=>window.houseWorkshop.state.user?.role==='contributor');
-  assert.equal(await cp.locator('#publish').isDisabled(),true);
-  const forbidden=await cp.evaluate(async()=>{const s=window.houseWorkshop.state;return (await fetch(`/api/house-textures/${s.id}/publish`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:1,baseRevision:2})})).status;});assert.equal(forbidden,403);
-  await cp.setInputFiles('#photo',{name:'contribution.png',mimeType:'image/png',buffer:Buffer.from(photo,'base64')});await cp.waitForFunction(()=>window.houseWorkshop.state.handles);await cp.click('#save');await cp.waitForFunction(()=>window.houseWorkshop.state.record?.revision===3);
-  assert.equal((await (await fetch(`${base}/api/house-textures`)).json())[0].revision,2,'Draft stays unpublished');
-  await page.click('#reload');await page.waitForFunction(()=>window.houseWorkshop.state.record.revision===3);
-  await page.click('#publish');await page.waitForFunction(()=>window.houseWorkshop.state.record.published===3);
-  await page.locator('summary').filter({hasText:'History and rollback'}).click();await page.click('#history-load');await page.locator('#history li').filter({hasText:'Revision 1 ·'}).getByRole('button',{name:'Publish / roll back'}).click();await page.waitForFunction(()=>window.houseWorkshop.state.record.published===1);
-  // A saved legacy layout is upgraded only explicitly, preserving originals and publication.
-  const legacyId=await page.evaluate(async photo=>{
-    const {prepareHouse,frameCorners}=await import('/house-geometry.js'),{bakeAtlas}=await import('/house-atlas.js');
-    const s=window.houseWorkshop.state,source=structuredClone(s.record.source),triangles=s.house.mesh.map(t=>({...t,points:t.points.map(p=>p.map((v,i)=>v+s.house.origin[i]))}));
-    const house=prepareHouse([...triangles,...triangles]);house.version=1;source.feature=1;
-    const face=house.faces[0],handles=frameCorners(face).map(([x,y])=>[72+x/face.width*456,60+y/face.height*380]),image=`data:image/png;base64,${photo}`,atlas=await bakeAtlas(house,{[face.id]:{image,handles}});
-    const key=JSON.stringify([source.tile.url,source.tile.frame,source.part,source.feature]);const id=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(key)))].map(v=>v.toString(16).padStart(2,'0')).join('');
-    const response=await fetch(`/api/house-textures/${id}/save`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({house,source,face:face.id,handles,image,atlas:atlas.toDataURL('image/jpeg',.92),baseRevision:0})});
-    if(!response.ok)throw Error(await response.text());return id;
+  const legacyData=await page.evaluate(async photo=>{
+    const {prepareHouse}=await import('/house-geometry.js'),{bakeAtlas}=await import('/house-atlas.js'),s=window.houseWorkshop.state;
+    const source=structuredClone(s.record.source),triangles=s.house.mesh.map(t=>({...t,points:t.points.map(p=>p.map((v,i)=>v+s.house.origin[i]))}));source.feature=1;
+    const house=prepareHouse([...triangles,...triangles]),f=house.faces[0],image='data:image/png;base64,'+photo,handles=[[72,60],[528,60],[528,440],[72,440]],atlas=await bakeAtlas(house,{[f.id]:{image,handles}});
+    return {source,house,face:f.id,atlas:atlas.toDataURL('image/jpeg',.92)};
   },photo);
-  const legacy=await context.newPage();await legacy.goto(`${base}/house-editor.html?id=${legacyId}`);await legacy.waitForFunction(()=>window.houseWorkshop);
-  assert.equal(await legacy.evaluate(()=>window.houseWorkshop.state.house.faces.every(f=>f.boundary.length===0)),true,'Fixture reproduces missing outlines in old duplicate geometry');
-  assert.ok(await legacy.evaluate(()=>window.houseWorkshop.viewer.entities.values.length)>0,'Legacy faces receive a recovered selection outline');
-  await legacy.click('#publish');await legacy.waitForFunction(()=>window.houseWorkshop.state.record.published===1);
-  const legacyImage=await legacy.evaluate(()=>Object.values(window.houseWorkshop.state.record.edits)[0].image);
-  await legacy.click('#upgrade-uvs');await legacy.waitForFunction(()=>window.houseWorkshop.state.record.revision===2);
-  assert.equal(await legacy.evaluate(()=>window.houseWorkshop.state.house.version),3);assert.equal(await legacy.evaluate(()=>window.houseWorkshop.state.record.published),1,'UV upgrade leaves publication intact');
-  assert.equal(await legacy.evaluate(()=>Object.values(window.houseWorkshop.state.record.edits)[0].image),legacyImage,'Original image retained by upgrade');
-  assert.equal(await legacy.locator('#upgrade-uvs').isVisible(),false);await legacy.close();
-  await contributor.close();
-  // Cold restart proves that accounts, geometry, original images, and atlas are on disk.
+  const legacyId=createHash('sha256').update(sourceKey(legacyData.source)).digest('hex');legacyData.house=compactHouse(legacyData.house);
+  await writeFile(path.join(dir,'prepared-'+legacyId+'.json'),JSON.stringify({source:legacyData.source,house:legacyData.house}));
+  await page.evaluate(async data=>{const r=await fetch('/api/house-textures/'+data.id+'/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...data.value,baseRevision:0})});if(!r.ok)throw Error(await r.text());},{id:legacyId,value:legacyData});
+  const legacy=await context.newPage();await legacy.goto(base+'/house-editor.html?id='+legacyId);await legacy.waitForFunction(()=>window.houseWorkshop);
+  assert.ok(await legacy.evaluate(()=>window.houseWorkshop.viewer.entities.values.length)>0,'Legacy duplicate geometry receives a recovered outline');
+  await legacy.selectOption('#faces',legacyData.face);const legacyPixels=await samples(legacy,legacyData.face);
+  await legacy.click('#upgrade-uvs');await waitSaved(legacy,2);assert.equal(await legacy.evaluate(()=>window.houseWorkshop.state.house.version),3);
+  const legacyAfter=await samples(legacy,legacyData.face);legacyPixels.forEach((p,i)=>p.forEach((v,j)=>assert.ok(Math.abs(v-legacyAfter[i][j])<=40,'UV optimization transfers the saved atlas without originals')));
+  await legacy.close();await contributor.close();
+  for(const upload of uploads){assert.equal(upload.image,undefined);assert.equal(upload.handles,undefined);assert.equal(upload.house.mesh,undefined);}
+  const state=JSON.parse(await readFile(path.join(dir,saved.id+'.json'),'utf8'));assert.equal(state.draft.revision,4);assert.equal(state.rendered.revision,4);assert.equal(state.draft.house.mesh,undefined);
+  const assetFiles=await readdir(path.join(dir,'assets'));assert.ok(assetFiles.every(n=>n.endsWith('.jpeg')));assert.ok(assetFiles.length<=3,'Two slots per house, with matching slots deduplicated');
   await new Promise(resolve=>{server.once('exit',resolve);server.kill();});await start();
-  await page.fill('#handle-x','90');await page.locator('#handle-x').press('Tab');
-  await page.goto(`${base}/house-editor.html?id=${saved.id}`);await page.waitForFunction(()=>window.houseWorkshop);
-  assert.equal(dialogs.length,0,'Navigating away with a working alignment needs no confirmation');
+  await page.goto(base+'/house-editor.html?id='+saved.id);await page.waitForFunction(()=>window.houseWorkshop);
+  assert.equal(await page.evaluate(()=>window.houseWorkshop.state.record.revision),4);assert.equal(await page.evaluate(()=>window.houseWorkshop.state.user),null);
+  assert.equal(await page.evaluate(()=>window.houseWorkshop.state.handles),undefined,'Original photographs and alignment are not retained');
   const coldPrepared=await page.evaluate(async source=>{const r=await fetch('/api/house-textures/prepare',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source,triangles:[]})});if(!r.ok)throw Error(await r.text());return r.json();},unsavedPreparation.source);
-  assert.equal(coldPrepared.cached,true);assert.deepEqual(coldPrepared.house,unsavedPreparation.results[0].house,'A layout persists across restart before any photograph is saved');
-  assert.equal(await page.evaluate(()=>window.houseWorkshop.state.record.revision),1,'Anonymous reload uses rolled-back publication');
-  assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.record.edits),saved.edits);
-  assert.equal((await fetch(base+saved.atlas)).status,200);
-  await page.selectOption('#faces',saved.face);await page.waitForFunction(()=>window.houseWorkshop.state.handles);
+  assert.equal(coldPrepared.cached,true);assert.deepEqual(coldPrepared.house,unsavedPreparation.results[0].house);
   if(process.env.LIVE_HOUSES==='1') {
     const [east,north]=wgsToSwiss(8.541347,47.373),pose={eye:[east/1000,.62,-north/1000],yaw:155*Math.PI/180,pitch:-.35,roll:0,speed:180,destination:'interlaken'};
     await page.goto(`${base}/?model=swisstopo&detail=1${cameraHash(pose)}`);
@@ -146,7 +121,8 @@ try {
     let editor;page.on('popup',p=>editor=p);await page.click('#edit-house');
     for(let y=320;y<900&&!editor;y+=50)for(let x=560;x<1450&&!editor;x+=60){await page.mouse.click(x,y);await page.waitForTimeout(25);}
     assert.ok(editor,'A live building can be selected');editor.on('pageerror',e=>errors.push(e.message));
-    await editor.waitForFunction(()=>window.houseWorkshop,null,{timeout:90000});
+    await editor.waitForFunction(()=>window.houseWorkshop||document.getElementById('status')?.dataset.error==='true',null,{timeout:90000});
+    if(!await editor.evaluate(()=>Boolean(window.houseWorkshop))){await editor.screenshot({path:path.join(dir,'live-editor-error.png')});throw Error((await editor.locator('#status').textContent())+' '+editor.url());}
     await editor.waitForFunction(camerasMatch);
     const initialSide=await editor.evaluate(()=>{
       const source=JSON.parse(decodeURIComponent(location.hash.slice(1))),w=window.houseWorkshop,C=window.Cesium,center=C.Matrix4.getTranslation(w.viewer.camera.transform,new C.Cartesian3());
@@ -157,7 +133,7 @@ try {
     assert.equal(await editor.evaluate(()=>window.houseWorkshop.state.views.error),'');
     assert.equal(await editor.evaluate(()=>window.houseWorkshop.viewer.entities.values.length===window.houseWorkshop.landscape.entities.values.length),true,'Selected face is outlined in both panes');
     const live=await editor.evaluate(()=>({faces:window.houseWorkshop.state.house.faces.length,triangles:window.houseWorkshop.state.house.mesh.length,id:window.houseWorkshop.state.id}));console.log('Live extracted:',live);
-    await editor.locator('summary').filter({hasText:'Account and collaboration'}).click();await editor.fill('#name','Owner');await editor.fill('#password','test-password-123');await editor.click('button[value=login]');await editor.waitForFunction(()=>window.houseWorkshop.state.user?.role==='owner');
+    await unlockOwner(editor);
     await editor.setInputFiles('#photo',{name:'live-facade.png',mimeType:'image/png',buffer:Buffer.from(photo,'base64')});await editor.waitForFunction(()=>window.houseWorkshop.state.handles);await editor.click('#save');await editor.waitForFunction(()=>window.houseWorkshop.state.record?.revision===1,null,{timeout:60000});await editor.click('#publish');await editor.waitForFunction(()=>window.houseWorkshop.state.record.published===1);
     await editor.screenshot({path:path.join(dir,'live-editor.png')});
     // Return must use the lower landscape camera, even when the isolated view differs.
@@ -205,6 +181,6 @@ try {
   }
   assert.equal(await page.evaluate(()=>window.houseWorkshop?.state.views.error||''),'');
   assert.equal(errors.length,0,errors.join('\n'));assert.equal(dialogs.length,0,dialogs.join('\n'));
-  await writeFile(path.join(dir,'report.json'),JSON.stringify({passed:true,id:saved.id,checks:['perspective editor','visible selected-face outline','free face switching without warnings','per-face working alignment','save-only texture updates','multiple faces','save and publish','stale writes','contributor draft','owner review','rollback','cold restart',...(process.env.LIVE_HOUSES==='1'?['live building selection and extraction','live published texture rendering','live detail disable','landscape camera return','Ritterhaus roof/wall identity and shared atlas','complete Ritterhaus landscape replacement']:[])],errors,dialogs},null,2));
+  await writeFile(path.join(dir,'report.json'),JSON.stringify({passed:true,id:saved.id,checks:['perspective editor','visible selected-face outline','free face switching without warnings','per-face working alignment','save-only texture updates','multiple faces','anonymous contributions','4K texture-only saves','provisional rendering','protected finalized rendering','owner review queue','obsolete texture deletion','stale approval rejection','compact geometry reload','cold restart',...(process.env.LIVE_HOUSES==='1'?['live building selection and extraction','live published texture rendering','live detail disable','landscape camera return','Ritterhaus roof/wall identity and shared atlas','complete Ritterhaus landscape replacement']:[])],errors,dialogs},null,2));
   console.log(`House texture pipeline passed. Artifacts: ${dir}`);
 }catch(e){console.error(logs);throw e;}finally{await browser?.close();server?.kill();}

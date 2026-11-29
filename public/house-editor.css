@@ -5,3 +5,4 @@
 .photo-drop-hint small{font-size:12px;color:#b5c9c6}
 #photo-dropzone.has-photo .photo-drop-hint{display:none}
 #photo-dropzone.drop-active .photo-drop-hint{display:block;background:#102b38ed;padding:18px;border-radius:6px}
+#owner-access{display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin:12px 0}#owner-access input{display:block;max-width:100%}#review-count{margin-left:10px}#reviews li{margin:8px 0}

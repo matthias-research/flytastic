@@ -15,7 +15,7 @@ test('non-convex coplanar connected triangles share one face, holes remain empty
   triangles.push({points:[[0,0,0],[0,0,3],[3,0,0]],color:[.7,.7,.7]});
   const h=prepareHouse(triangles);assert.equal(h.faces.length,2);assert.equal(h.faces[0].boundary.length,6);
   assert.equal(pickFace(h,[.5,.5,10],[0,0,-1]),'f0');assert.equal(pickFace(h,[2,2,10],[0,0,-1]),undefined);
-  for(const f of h.faces){assert.equal(frameCorners(f).length,4);assert.ok(f.rect.x+f.rect.w<=1024&&f.rect.y+f.rect.h<=1024);}
+  for(const f of h.faces){assert.equal(frameCorners(f).length,4);assert.ok(f.rect.x+f.rect.w<=4096&&f.rect.y+f.rect.h<=4096);}
   assert.deepEqual(prepareHouse(triangles),h,'Layout deterministic');
   const gltf=houseGltf(h,'/test.jpeg');assert.equal(gltf.accessors[0].count,15);assert.equal(gltf.accessors[1].count,15);
 });
