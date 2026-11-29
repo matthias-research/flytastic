@@ -14,6 +14,8 @@ for(const name of ['app.js','models.js','terrain.js','geometry-worker.js','lod.j
 const mime={html:'text/html; charset=utf-8',js:'text/javascript; charset=utf-8',css:'text/css; charset=utf-8',json:'application/json',wasm:'application/wasm',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',svg:'image/svg+xml'};
 files.set('/snow.js','snow.js');
 files.set('/terrain-normals.js','terrain-normals.js');
+for(const name of ['near-detail.js','near-detail-shaders.js','near-detail-policy.js','near-detail-models.js','near-detail-worker.js','tree-photo-colors.js'])files.set(`/${name}`,name);
+files.set('/tile-detail-terrain.js','tile-detail-terrain.js');
 files.set('/place-search.js','place-search.js');
 files.set('/map-navigation.js','map-navigation.js');
 mime.txt='text/plain; charset=utf-8';
@@ -34,6 +36,10 @@ const server=http.createServer(async(req,res)=>{
       body=await readFile(path.join(root,pathname.endsWith('elevation')?'elev100.dat':'elevtree.dat'));type='application/octet-stream';
     }else if(/^\/api\/tile\/[C-I]\/\d+\/\d+$/.test(pathname)){
       const [,,,id,x,y]=pathname.split('/'),pack=packs.find(p=>p.id===id);body=pack&&await readTile(root,pack,+x,+y);type='image/jpeg';
+    }else if(pathname==='/vendor/draco/decoder.js'){
+      body=(await readFile(new URL('./node_modules/draco3d/draco_decoder_nodejs.js',import.meta.url),'utf8'))+'\nexport default DracoDecoderModule;';type=mime.js;
+    }else if(pathname==='/vendor/draco/decoder.wasm'){
+      body=await readFile(new URL('./node_modules/draco3d/draco_decoder.wasm',import.meta.url));type=mime.wasm;
     }else if(pathname==='/vendor/geotiff/geotiff.js'){
       body=await readFile(new URL('./node_modules/geotiff/dist-browser/geotiff.js',import.meta.url));type=mime.js;
     }else if(pathname.startsWith('/vendor/cesium/')){

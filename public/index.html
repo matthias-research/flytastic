@@ -31,6 +31,20 @@
     <div id="swisstopo-settings" hidden>
       <label class="checkbox-label"><input id="flattened" type="checkbox" checked disabled> Flattened</label>
       <p class="model-credit">Uncheck to include roof and tree-canopy heights.</p>
+      <label class="checkbox-label"><input id="near-detail" type="checkbox" disabled> Nearby houses &amp; trees</label>
+      <p class="model-credit">Photo-matched detail close to the ground.</p>
+      <label id="detail-surface-label" class="checkbox-label" hidden><input id="detail-surface" type="checkbox" disabled> Raised terrain with complete detail tiles</label>
+      <p id="detail-surface-note" class="model-credit" hidden>Closest tiles use ground terrain with all their houses and trees. Coarser tiles retain roofs and canopies.</p>
+      <p id="near-detail-status" class="model-credit" role="status"></p>
+      <details id="house-debug" hidden>
+        <summary>House appearance · debug</summary>
+        <div class="speed-label"><label for="house-lights">LIGHT BRIGHTNESS</label><span id="house-lights-value">100%</span></div>
+        <input id="house-lights" type="range" min="0" max="300" step="1" value="100" disabled>
+        <div class="speed-label"><label for="house-ambient">AMBIENT LIGHT</label><span id="house-ambient-value">100%</span></div>
+        <input id="house-ambient" type="range" min="0" max="200" step="1" value="100" disabled>
+        <div class="house-color-row"><label for="house-walls">WALL COLOR</label><span id="house-walls-value">#a6a194</span><input id="house-walls" type="color" value="#a6a194" disabled></div>
+        <button id="house-appearance-reset" type="button" disabled>Reset house appearance</button>
+      </details>
     </div>
     <label class="checkbox-label"><input id="village-names" type="checkbox" checked disabled> Village names</label>
     <label class="checkbox-label"><input id="mountain-peaks" type="checkbox" checked disabled> Mountain peaks</label>

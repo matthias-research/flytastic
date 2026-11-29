@@ -50,6 +50,119 @@ caches. Returning to an already viewed surface avoids rebuilding its heightmaps.
 
 ## Controls
 
+### Nearby houses and trees (Swisstopo)
+
+**Nearby houses & trees** is optional and starts off. Enable it in the Swisstopo
+settings, or use `/?model=swisstopo&detail=1`. It uses the same revisioned official
+swisstopo building and vegetation geometry as SwissExplorer. It adds no facade
+textures, windows, outlines, ambient occlusion, or tree subdivision.
+
+Detail enters below 450 m above local ground and leaves above 650 m. In the
+default ground-only mode, only source leaf tiles within 800 m are considered;
+visible detail fades between 500–750 m from the camera. Up to 12 house tiles and
+12 tree tiles remain resident in that mode. These
+limits deliberately allow gaps in dense areas. There is one preparation job and
+one model admission at a time, a 2 MiB source-tile limit, an 8192-feature limit
+per tile, and a shared 64-feature/1 ms color application budget per frame.
+Oversized or failed detail leaves the aerial photograph visible. New admissions
+pause after slow frames. These budgets reduce risk; they do not establish a
+guarantee against browser, driver, or GPU upload stalls.
+
+Selection favors tiles in the current camera view, updating as position or view
+direction changes. New detail draw commands wait for asynchronous GPU shader
+preparation using `KHR_parallel_shader_compile`. Its adapter is pinned to Cesium
+1.146.0 and wraps only the detail models; it changes no global prototypes, GL
+methods or terrain commands. The adapter warms the exact shader variants before
+Cesium initializes their uniform reflection, spreading that work across frames.
+Unsupported engines or browsers retain the photographic terrain. Switching the
+layer off restores model callbacks and releases unfinished shader preparation.
+
+With nearby detail enabled, expand **House appearance · debug** to tune the
+brightness of both symmetric lights together (0–300%), ambient light (0–200%),
+and the shared wall color. Changes update shader uniforms immediately, including
+newly arriving houses, without rebuilding geometry or shaders. Roof photo colors
+are retained; the brightness controls affect roofs and walls. Trees keep their
+existing appearance. Values are saved in the URL as `houseLights`, `houseAmbient`
+and `houseWalls`, survive reloads and detail toggles, and can be restored with
+**Reset house appearance**. Percentages scale the default lighting values.
+
+An isolated worker discovers nearby tiles in the source manifests, inspects
+model bytes, decodes roof geometry and samples SWISSIMAGE. Roof colors use
+area-weighted samples inside the largest roof triangles, rejecting brightness
+outliers. Walls use a neutral color because aerial imagery cannot reliably
+capture facades. Trees reuse SwissExplorer's canopy sampling and woodland color
+constraints. The shapes remain opaque, with a short ordered-pixel transition;
+colors are ready before geometry is revealed. There are no extra surface
+texture maps. Photo colors use zoom 17, while the existing terrain imagery
+retains zoom 16; acquisition differences, shadows and silhouettes can still
+produce visible transitions.
+
+Nationwide source manifests are fetched and parsed in the worker on first use;
+these can be much larger than the small nearby geometry selection. Its manifest
+cache retains six documents; its photo cache retains 32 images and sampling
+uses two image transfers at a time. The browser stores at most 128 color results,
+keyed by source revision, transform, algorithm and month. The initial manifest
+download can delay detail; base terrain and flight continue independently.
+
+By default, the layer uses **Flattened** ground throughout, including at high
+altitudes. Enable **Raised terrain with complete detail tiles** to retain the surface
+elsewhere, or use `/?model=swisstopo&detail=1&detailSurface=1`. This optional mode
+uses the original raised surface below terrain level 16 and the original ground
+provider at level 16. Terrain is chosen when loading, built once by Cesium, and
+never edited after loading. There are no footprint rasters, terrain masks,
+duplicate ground grids, local remeshing jobs or vertex-array replacements.
+
+Before a level-15 parent may refine to its four closest level-16 children, every
+building and tree source tile overlapping that parent's entire rectangle must
+be prepared, including geometry outside the camera view. Shared source tiles
+load once. Up to two nearby parents (eight ground cells) and 128 unique source
+tiles are retained. The original surface parent remains visible if coverage is
+incomplete, unavailable or exceeds the budget. Complete-cell coverage can load
+more geometry, and may take longer to appear on a cold connection, than the
+small view-based selection in ground-only mode. Model admissions remain serial.
+
+A Cesium 1.146.0 adapter controls only refinement for this viewer. Cached fine
+tiles cannot reappear without complete scenery. Models are clipped to the cells
+actually rendering ground terrain; they have no distance fade within those
+cells, so the whole tile receives its houses and trees. Native upsampled terrain
+retains its ground provenance without copying height grids. Switching off
+restores the original refinement method and terrain preference. This mode still
+incurs the existing raised surface's streaming cost outside the closest cells.
+Ground-only detail remains the default fallback.
+
+The unlit detail models also disable their owned Cesium environment-map and IBL
+updates: they do not need reflection textures or the otherwise synchronous BRDF
+lookup shader compilation. This does not change global lighting or terrain.
+
+Switching detail off restores the previous Flattened preference, retains
+the current camera and flight, cancels its requests, terminates its worker and
+removes its primitives, shaders, callbacks and Blob URLs. With the option off,
+no detail module, worker, model or photo-color requests are started. The original
+Flytastic renderer is unaffected.
+
+`node scripts/check-near-detail.mjs` checks live photo-colored geometry, runtime
+disable during flight, request cleanup, terrain restoration and altitude gating.
+It requires Chrome and live swisstopo access. Reports and screenshots are under
+`.local/near-detail/`. The unit suite checks sampling coordinates, tree model URL
+rebasing, source validation, altitude hysteresis and worker cleanup. Use paired
+flights on the target GPU to assess worst frames as well as average frame rate.
+Set `DETAIL_SURFACE=1` for the live check to exercise complete-cell readiness,
+ground-cell selection, restored terrain preference and the tuning controls.
+The unit suite checks that every required source is ready before refinement,
+that terrain goes directly to the right provider, and that cached and provisional
+tiles cannot draw houses through a raised surface.
+
+`node scripts/measure-near-detail.mjs` records sequential 60-second flights from
+Zürich at 180 km/h with detail off and on. It records frame distributions, long
+tasks, route distance, detail readiness and GPU identity to
+`.local/near-detail/flight-report.json`. Screenshots are outside the timed flight.
+`FLIGHT_SECONDS` changes duration; `DETAIL_PROFILE=1` runs only the enabled case
+with Chrome CPU profiling and writes a separate `profile-report.json`. Profiled
+runs are diagnostic and must not be compared as clean timing measurements.
+Set `DETAIL_SURFACE=1` to compare raised terrain alone against raised terrain
+with complete ground/detail cells. That writes `surface-flight-report.json` (or
+`surface-profile-report.json` with profiling), preserving the flat-mode report.
+
 **Village names** shows settlements with municipality flags/coats of arms where
 available. **Mountain peaks** shows named summits with published OpenStreetMap
 elevations in metres above sea level. The two

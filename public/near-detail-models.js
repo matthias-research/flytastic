@@ -1,0 +1,115 @@
+import {identity,multiply,transform,geographic,DETAIL} from './near-detail-policy.js';
+
+const decoder=new TextDecoder();
+const json=(buffer,start,length)=>JSON.parse(decoder.decode(new Uint8Array(buffer,start,length)).replace(/\0/g,'').trim());
+export function tileParts(buffer,offset=0,length=buffer.byteLength) {
+  const v=new DataView(buffer,offset,length),magic=decoder.decode(new Uint8Array(buffer,offset,4));
+  if(v.getUint32(4,true)!==1||v.getUint32(8,true)!==length)throw Error('Invalid scenery tile');
+  if(magic==='cmpt') {
+    let next=16;const parts=[];
+    for(let i=0;i<v.getUint32(12,true);i++) {const size=v.getUint32(next+8,true);if(size<28||next+size>length)throw Error('Invalid composite');parts.push(...tileParts(buffer,offset+next,size));next+=size;}
+    return parts;
+  }
+  if(!['b3dm','i3dm'].includes(magic))throw Error('Unsupported scenery tile');
+  const header=magic==='i3dm'?32:28,ft=v.getUint32(12,true),fb=v.getUint32(16,true),bt=v.getUint32(20,true),bb=v.getUint32(24,true);
+  return [{magic,buffer,offset,length,view:v,table:json(buffer,offset+header,ft),binary:offset+header+ft,model:offset+header+ft+fb+bt+bb}];
+}
+
+// External I3DM model references must retain their upstream base after the tile
+// becomes a local Blob. Preserve instance bytes and replace only the URL tail.
+export function absoluteTreeModels(buffer,url) {
+  function rewrite(offset,length) {
+    const v=new DataView(buffer,offset,length),magic=decoder.decode(new Uint8Array(buffer,offset,4));
+    if(magic==='cmpt') {
+      let next=16;const children=[];
+      for(let i=0;i<v.getUint32(12,true);i++){const size=v.getUint32(next+8,true);children.push(rewrite(offset+next,size));next+=size;}
+      const out=new Uint8Array(16+children.reduce((n,b)=>n+b.byteLength,0));out.set(new Uint8Array(buffer,offset,16));let at=16;
+      for(const b of children){out.set(b,at);at+=b.length;}new DataView(out.buffer).setUint32(8,out.length,true);return out;
+    }
+    if(magic!=='i3dm'||v.getUint32(28,true)!==0)return new Uint8Array(buffer.slice(offset,offset+length));
+    const part=tileParts(buffer,offset,length)[0],relative=decoder.decode(new Uint8Array(buffer,part.model,offset+length-part.model)).replace(/\0/g,'').trim();
+    const uri=new TextEncoder().encode(new URL(relative,url).href),prefix=part.model-offset;
+    const out=new Uint8Array(Math.ceil((prefix+uri.length)/8)*8);out.fill(32);out.set(new Uint8Array(buffer,offset,prefix));out.set(uri,prefix);new DataView(out.buffer).setUint32(8,out.length,true);return out;
+  }
+  return rewrite(0,buffer.byteLength).buffer;
+}
+
+export function treeSamples(buffer,frame) {
+  return tileParts(buffer).map(part=>{
+    if(part.magic!=='i3dm')throw Error('Expected instanced trees');
+    const {table,view,binary,offset}=part,n=table.INSTANCES_LENGTH;
+    if(!Number.isInteger(n)||n>DETAIL.maxFeatures||!table.POSITION)throw Error('Unsupported tree instances');
+    const points=new Array(n),rtc=table.RTC_CENTER||[0,0,0];
+    for(let i=0;i<n;i++) {
+      const p=binary-offset+table.POSITION.byteOffset+i*12,position=[0,1,2].map(j=>view.getFloat32(p+j*4,true)+rtc[j]);
+      let id=i;
+      if(table.BATCH_ID){const size={UNSIGNED_BYTE:1,UNSIGNED_SHORT:2,UNSIGNED_INT:4}[table.BATCH_ID.componentType||'UNSIGNED_SHORT'];if(!size)throw Error('Invalid instance IDs');id=view[`getUint${size*8}`](binary-offset+table.BATCH_ID.byteOffset+i*size,true);}
+      if(id>=n||points[id])throw Error('Invalid instance IDs');
+      const point=geographic(transform(frame,position));points[id]=[{point,weight:1}];
+    }
+    return points;
+  });
+}
+
+function nodeMatrix(node) {
+  if(node.matrix)return node.matrix;
+  const [x,y,z,w]=node.rotation||[0,0,0,1],[sx,sy,sz]=node.scale||[1,1,1],t=node.translation||[0,0,0];
+  return [(1-2*y*y-2*z*z)*sx,(2*x*y+2*z*w)*sx,(2*x*z-2*y*w)*sx,0,
+    (2*x*y-2*z*w)*sy,(1-2*x*x-2*z*z)*sy,(2*y*z+2*x*w)*sy,0,
+    (2*x*z+2*y*w)*sz,(2*y*z-2*x*w)*sz,(1-2*x*x-2*y*y)*sz,0,...t,1];
+}
+
+// Decode the source bytes in the worker. No GPU readback or ModelReader bridge.
+export async function buildingSamples(buffer,frame,draco,upAxis='Y') {
+  const results=[];
+  for(const part of tileParts(buffer)) {
+    if(part.magic!=='b3dm')throw Error('Expected batched houses');
+    const n=part.table.BATCH_LENGTH;if(!Number.isInteger(n)||n>DETAIL.maxFeatures)throw Error('House tile too large');
+    const v=new DataView(buffer),start=part.model;
+    if(v.getUint32(start,true)!==0x46546c67||v.getUint32(start+4,true)!==2)throw Error('Expected GLB2 houses');
+    const jl=v.getUint32(start+12,true),gltf=json(buffer,start+20,jl),bin=start+28+jl;
+    if(gltf.buffers?.some(b=>b.uri)||gltf.images?.length)throw Error('External house assets are unsupported');
+    const features=Array.from({length:n},()=>[]),rtc=part.table.RTC_CENTER||[0,0,0],translation=identity();translation.splice(12,3,...rtc);
+    const axis=upAxis==='Z'?identity():[1,0,0,0,0,0,1,0,0,-1,0,0,0,0,0,1];
+    const base=multiply(multiply(frame,translation),axis);
+    function accessor(index) {
+      const a=gltf.accessors[index];if(a.sparse)throw Error('Sparse house attributes unsupported');
+      const b=gltf.bufferViews[a.bufferView],size={5120:1,5121:1,5122:2,5123:2,5125:4,5126:4}[a.componentType],count={SCALAR:1,VEC2:2,VEC3:3,VEC4:4}[a.type];
+      const get={5120:'getInt8',5121:'getUint8',5122:'getInt16',5123:'getUint16',5125:'getUint32',5126:'getFloat32'}[a.componentType];
+      if(!b||!size||!count)throw Error('Invalid house attribute');
+      return Array.from({length:a.count*count},(_,i)=>v[get](bin+(b.byteOffset||0)+(a.byteOffset||0)+Math.floor(i/count)*(b.byteStride||size*count)+(i%count)*size,true));
+    }
+    async function primitive(p,matrix) {
+      const color=gltf.materials?.[p.material]?.pbrMetallicRoughness?.baseColorFactor;
+      if(!color||color[0]<=color[1]*1.5)return; // Same source roof classification as SwissExplorer.
+      let positions,ids,indices;
+      const ext=p.extensions?.KHR_draco_mesh_compression;
+      if(ext) {
+        const D=await draco(),d=new D.Decoder(),mesh=new D.Mesh(),db=new D.DecoderBuffer();
+        try {
+          const b=gltf.bufferViews[ext.bufferView],bytes=new Int8Array(buffer,bin+(b.byteOffset||0),b.byteLength);db.Init(bytes,bytes.length);
+          const status=d.DecodeBufferToMesh(db,mesh);if(!status.ok())throw Error('House Draco decode failed');
+          function attr(name) {
+            if(ext.attributes[name]===undefined)throw Error(`Missing house ${name}`);
+            const a=d.GetAttributeByUniqueId(mesh,ext.attributes[name]),out=new D.DracoFloat32Array();
+            try{d.GetAttributeFloatForAllPoints(mesh,a,out);return Array.from({length:out.size()},(_,i)=>out.GetValue(i));}finally{D.destroy(out);}
+          }
+          positions=attr('POSITION');ids=attr('_BATCHID');indices=[];
+          const face=new D.DracoInt32Array();try{for(let i=0;i<mesh.num_faces();i++){d.GetFaceFromMesh(mesh,i,face);indices.push(face.GetValue(0),face.GetValue(1),face.GetValue(2));}}finally{D.destroy(face);}
+        } finally {D.destroy(db);D.destroy(mesh);D.destroy(d);}
+      } else {positions=accessor(p.attributes.POSITION);ids=accessor(p.attributes._BATCHID);indices=p.indices===undefined?Array.from({length:positions.length/3},(_,i)=>i):accessor(p.indices);}
+      // Keep a bounded set of the largest roof triangles for each feature. Their
+      // interior samples avoid neighbouring roads and walls better than a bbox.
+      for(let i=0;i<indices.length;i+=3) {
+        const vertices=indices.slice(i,i+3),id=Math.round(ids[vertices[0]]);if(!features[id])continue;
+        const [a,b,c]=vertices.map(j=>transform(matrix,positions.slice(j*3,j*3+3))),u=b.map((x,j)=>x-a[j]),w=c.map((x,j)=>x-a[j]);
+        const area=Math.hypot(u[1]*w[2]-u[2]*w[1],u[2]*w[0]-u[0]*w[2],u[0]*w[1]-u[1]*w[0]);if(area<.1)continue;
+        const list=features[id];list.push({point:geographic(a.map((x,j)=>(x+b[j]+c[j])/3)),weight:area});list.sort((x,y)=>y.weight-x.weight);if(list.length>9)list.length=9;
+      }
+    }
+    async function visit(index,parent) {const node=gltf.nodes[index],m=multiply(parent,nodeMatrix(node));if(node.mesh!==undefined)for(const p of gltf.meshes[node.mesh].primitives)await primitive(p,m);for(const child of node.children||[])await visit(child,m);}
+    for(const index of gltf.scenes[gltf.scene||0].nodes)await visit(index,base);
+    results.push(features);
+  }
+  return results;
+}

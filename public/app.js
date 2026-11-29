@@ -10,6 +10,11 @@ import { createGeographicLabels } from './geographic-labels.js';
 const $=id=>document.getElementById(id),surface=$('viewport'),params=new URLSearchParams(location.search);
 const modelId=params.get('model')==='swisstopo'?'swisstopo':params.get('model')==='original'?'original':$('model').value;
 let flattened=params.get('flattened')!=='0';
+let nearDetail=params.get('detail')==='1';
+let detailSurface=params.get('detailSurface')==='1';
+const housePercent=(key,max)=>params.has(key)&&Number.isFinite(+params.get(key))?clamp(Math.round(+params.get(key)),0,max):100;
+let houseAppearance={lights:housePercent('houseLights',300)/100,ambient:housePercent('houseAmbient',200)/100,
+  walls:/^#[0-9a-f]{6}$/i.test(params.get('houseWalls'))?params.get('houseWalls'):'#a6a194'};
 let winter=params.get('winter')==='1';
 const savedSnowLine=params.get('snowLine');
 let snowLine=savedSnowLine!==null&&Number.isFinite(+savedSnowLine)?Math.round(clamp(+savedSnowLine,0,3500)/50)*50:1600;
@@ -41,6 +46,39 @@ function switchView(target,flat=flattened) {
 }
 $('model').value=modelId;$('flattened').checked=flattened;
 $('swisstopo-settings').hidden=modelId!=='swisstopo';
+$('near-detail').checked=nearDetail;
+$('detail-surface').checked=detailSurface;$('detail-surface-label').hidden=$('detail-surface-note').hidden=!nearDetail;
+$('house-debug').hidden=!nearDetail;
+function updateHouseAppearance(save=false) {
+  $('house-lights').value=Math.round(houseAppearance.lights*100);$('house-lights-value').textContent=`${Math.round(houseAppearance.lights*100)}%`;
+  $('house-ambient').value=Math.round(houseAppearance.ambient*100);$('house-ambient-value').textContent=`${Math.round(houseAppearance.ambient*100)}%`;
+  $('house-walls').value=houseAppearance.walls;$('house-walls-value').textContent=houseAppearance.walls;
+  if(modelId==='swisstopo')renderer?.setHouseAppearance(houseAppearance);
+  if(save) {
+    const url=new URL(location.href);url.searchParams.set('houseLights',Math.round(houseAppearance.lights*100));
+    url.searchParams.set('houseAmbient',Math.round(houseAppearance.ambient*100));url.searchParams.set('houseWalls',houseAppearance.walls);
+    history.replaceState(null,'',url);
+  }
+}
+updateHouseAppearance();
+for(const [id,key] of [['house-lights','lights'],['house-ambient','ambient'],['house-walls','walls']]) {
+  $(id).oninput=()=>{houseAppearance[key]=key==='walls'?$(id).value:+$(id).value/100;updateHouseAppearance();};
+  $(id).onchange=()=>updateHouseAppearance(true);
+}
+$('house-appearance-reset').onclick=()=>{houseAppearance={lights:1,ambient:1,walls:'#a6a194'};updateHouseAppearance(true);};
+if(modelId==='swisstopo'&&nearDetail)$('flattened').checked=!detailSurface;
+$('near-detail').onchange=()=>{
+  nearDetail=$('near-detail').checked;renderer.setNearDetail(nearDetail,detailSurface);
+  $('flattened').disabled=nearDetail;$('flattened').checked=nearDetail?!detailSurface:flattened;
+  $('house-debug').hidden=!nearDetail;
+  $('detail-surface-label').hidden=$('detail-surface-note').hidden=!nearDetail;
+  const url=new URL(location.href);url.searchParams.set('detail',nearDetail?'1':'0');history.replaceState(null,'',url);
+};
+$('detail-surface').onchange=()=>{
+  detailSurface=$('detail-surface').checked;renderer.setNearDetail(nearDetail,detailSurface);
+  $('flattened').checked=nearDetail?!detailSurface:flattened;
+  const url=new URL(location.href);url.searchParams.set('detailSurface',detailSurface?'1':'0');history.replaceState(null,'',url);
+};
 $('winter').checked=winter;$('snow-line').value=snowLine;
 function updateWinter(save=false) {
   $('snow-settings').hidden=!winter;$('snow-line-value').textContent=`${snowLine} m`;
@@ -148,6 +186,10 @@ function frame(now) {
   $('altitude').textContent=`${Math.round(state.eye[1]*1000).toLocaleString()} m`;
   $('heading').textContent=`${((state.yaw*180/Math.PI%360+360)%360).toFixed(0).padStart(3,'0')}°`;
   $('stats').textContent=status.description;notify(error||(resetting?'Loading departure…':'')||(now<noticeUntil?notice:'')||(status.loading?'Loading landscape…':''));
+  if(modelId==='swisstopo') {
+    const d=status.nearDetail;
+    $('near-detail-status').textContent=!nearDetail?'':d?.error?'Some nearby scenery is unavailable.':d?.active?d.readyTiles?'Nearby scenery ready.':'Preparing nearby scenery…':'Detail appears below 450 m above ground.';
+  }
   window.flytastic={...status,ready:!resetting,model:modelId,rendererId,navigationMode,winter,snowLine,labels:geographicLabels?.status,flattened:modelId==='swisstopo'?flattened:undefined,eye:[...state.eye],yaw:state.yaw,pitch:state.pitch,roll:state.roll,flightActive:Boolean(flight),clearance,error};
   requestAnimationFrame(frame);
 }
@@ -161,11 +203,15 @@ async function boot() {
   $('terrain-caption').textContent=modelId==='original'?'ORIGINAL FLYTASTIC':'SWISSTOPO · CESIUM';
   const module=modelId==='original'?await import('./renderers/flytastic.js'):await import('./renderers/cesium.js');
   renderer=module.createRenderer({canvas:$('scene'),host:$('cesium-scene'),credits:$('renderer-credits')});await renderer.init({model,flattened});
+  updateHouseAppearance();
+  if(modelId==='swisstopo'&&nearDetail)renderer.setNearDetail(true,detailSurface);
   updateWinter();
   $('winter').disabled=$('snow-line').disabled=false;
   const saved=readCamera(location.hash),pose=saved&&cameraInBounds(saved,model.bounds)?saved:null;
   if(pose){if(Object.hasOwn(destinations,pose.destination))$('destination').value=pose.destination;$('speed').value=pose.speed;$('speed').oninput();}
-  await reset(pose);$('model').disabled=$('flattened').disabled=false;controls.enable();
+  await reset(pose);$('model').disabled=false;$('flattened').disabled=modelId==='swisstopo'&&nearDetail;$('near-detail').disabled=modelId!=='swisstopo';controls.enable();
+  $('detail-surface').disabled=modelId!=='swisstopo';
+  for(const id of ['house-lights','house-ambient','house-walls','house-appearance-reset'])$(id).disabled=modelId!=='swisstopo';
   geographicLabels=createGeographicLabels(renderer);
   placeSearch=configurePlaceSearch(navigatePlace);$('place-search').disabled=false;
   mapNavigation=configureMapNavigation({element:surface,state,

@@ -21,6 +21,15 @@ export function createRenderer({canvas,host,credits}) {
   let C,viewer,loading=0,lastGlCheck=0,glError=0,renderError='',providerErrors=0;
   let groundSampler,surfaceProvider,base,flattened;
   let snowMaterial;
+  let detail,detailEnabled=false,detailGeneration=0,detailError='',disposed=false;
+  let detailSurface=false,detailTerrain;
+  let houseAppearance={lights:1,ambient:1,walls:'#a6a194'};
+  function applyTerrain() {
+    const flat=detailEnabled?!detailSurface:flattened;
+    if(!flat&&!surfaceProvider)surfaceProvider=withTerrainNormals(C,createSurfaceProvider(C,base));
+    const target=flat?base:(detailTerrain?.provider||surfaceProvider);
+    if(viewer.terrainProvider!==target){groundSampler.clear();viewer.terrainProvider=target;connectSnowImagery();}
+  }
   const errors=new Map();
   function connectSnowImagery() {
     if(viewer.scene.globe.material!==snowMaterial)return;
@@ -99,10 +108,21 @@ export function createRenderer({canvas,host,credits}) {
     setFlattened(flat) {
       if(flat===flattened)return;
       flattened=flat;
-      if(!flat&&!surfaceProvider)surfaceProvider=withTerrainNormals(C,createSurfaceProvider(C,base));
-      groundSampler.clear();viewer.terrainProvider=flat?base:surfaceProvider;
-      connectSnowImagery();
+      applyTerrain();
     },
+    setNearDetail(enabled,surface=detailSurface) {
+      detail?.dispose();detail=undefined;detailTerrain?.dispose();detailTerrain=undefined;detailSurface=Boolean(surface);
+      detailEnabled=Boolean(enabled);const generation=++detailGeneration;
+      detailError='';applyTerrain();
+      if(!enabled)return;
+      Promise.all([import('../near-detail.js'),detailSurface?import('../tile-detail-terrain.js'):null]).then(([module,surfaceModule])=>{
+        if(!disposed&&detailEnabled&&generation===detailGeneration){
+          if(surfaceModule){detailTerrain=surfaceModule.createTileDetailTerrain(C,viewer,base,surfaceProvider);applyTerrain();}
+          detail=module.createNearDetail(C,viewer,{terrain:detailTerrain});detail.setHouseAppearance(houseAppearance);
+        }
+      }).catch(e=>{if(generation===detailGeneration)detailError=e.message;});
+    },
+    setHouseAppearance(settings) {houseAppearance={...houseAppearance,...settings};detail?.setHouseAppearance(houseAppearance);},
     prepare:(east,north)=>groundSampler.prepare(east,north),
     ground:(east,north)=>groundSampler.ground(east,north),
     labelGround:p=>viewer.scene.globe.getHeight(C.Cartographic.fromDegrees(p.longitude,p.latitude))/1000,
@@ -137,17 +157,20 @@ export function createRenderer({canvas,host,credits}) {
       const aspect=viewer.canvas.clientWidth/Math.max(1,viewer.canvas.clientHeight);
       viewer.camera.frustum.fov=aspect>1?2*Math.atan(Math.tan(Math.PI/6)*aspect):Math.PI/3;
       viewer.camera.frustum.near=30;viewer.camera.frustum.far=100000;
-      groundSampler.update(now);viewer.render();
+      groundSampler.update(now);
+      if(detail)try{detailTerrain?.frame(now);detail.frame(now);}catch(e){detailError=e.message;detail.dispose();detail=undefined;detailTerrain?.dispose();detailTerrain=undefined;}
+      viewer.render();
       const gl=viewer.canvas.getContext('webgl2');
       if(gl&&now-lastGlCheck>1000){glError=gl.getError();lastGlCheck=now;}
       return {renderer:'cesium',tiles:undefined,triangles:undefined,loading,error:renderError||[...errors.values()].join('; '),glError,
-        description:`Cesium · ${flattened?'ground only':'roofs and canopies'} · ${loading?'loading':'ready'}`,providerErrors,surface:surfaceProvider?{...surfaceProvider.stats}:undefined};
+        description:`Cesium · ${(detailEnabled?!detailSurface:flattened)?'ground only':'roofs and canopies'}${detailEnabled?' · near detail':''} · ${loading?'loading':'ready'}`,providerErrors,surface:surfaceProvider?{...surfaceProvider.stats}:undefined,
+        nearDetail:detail?.status??{enabled:detailEnabled,active:false,error:detailError},effectiveFlattened:detailEnabled?!detailSurface:flattened,detailSurface};
     },
     diagnostics() {
       const gl=viewer.canvas.getContext('webgl2'),ext=gl?.getExtension('WEBGL_debug_renderer_info');
       return {gpu:ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):gl?.getParameter(gl.RENDERER),width:viewer.canvas.width,height:viewer.canvas.height,
-        version:C.VERSION,terrain:flattened?'swissALTI3D ground':'swissSURFACE3D roofs and canopies',imagery:'SWISSIMAGE',fovDegrees:60};
+        version:C.VERSION,terrain:(detailEnabled?!detailSurface:flattened)?'swissALTI3D ground':'swissSURFACE3D roofs and canopies',imagery:'SWISSIMAGE',fovDegrees:60,nearDetail:detail?.status};
     },
-    dispose(){groundSampler?.dispose();surfaceProvider?.dispose();viewer?.destroy();canvas.hidden=false;host.hidden=true;},
+    dispose(){disposed=true;detailGeneration++;detail?.dispose();detailTerrain?.dispose();groundSampler?.dispose();surfaceProvider?.dispose();viewer?.destroy();canvas.hidden=false;host.hidden=true;},
   };
 }
