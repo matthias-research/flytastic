@@ -3,6 +3,11 @@ import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import { mkdir,writeFile } from 'node:fs/promises';
 
+async function useControl(selector,method='click',value) {
+  if(await page.locator('#view-options').isHidden())await page.click('#view-menu');
+  return page.locator(selector)[method](value);
+}
+
 const port=process.env.TEST_PORT||'3027',base=`http://127.0.0.1:${port}`;
 const server=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:port},windowsHide:true,stdio:['ignore','pipe','pipe']});
 let browser,page,logs='',phase='original';const errors=[],requests=[],report={};
@@ -16,7 +21,7 @@ async function settled(){await page.waitForTimeout(500);await page.waitForFuncti
 async function checkMapNavigation(label) {
   const snapshot=()=>page.evaluate(()=>({pose:window.flytasticSession.camera(),mode:window.flytastic.navigationMode,active:window.flytastic.flightActive}));
   assert.equal((await snapshot()).mode,'map');
-  await page.click('#fly');await page.waitForFunction(()=>window.flytastic.flightActive);
+  await useControl('#fly','click');await page.waitForFunction(()=>window.flytastic.flightActive);
   await page.mouse.move(720,560);const flying=await snapshot();
   await page.mouse.wheel(0,160);
   await page.waitForFunction(()=>!window.flytastic.flightActive&&window.flytastic.navigationMode==='map');
@@ -41,10 +46,10 @@ async function checkMapNavigation(label) {
   await page.locator('#flight-pitch-pad').focus();await page.locator('#flight-pitch-pad').press('ArrowDown');
   await page.waitForFunction(()=>window.flytastic.navigationMode==='flight');
   assert.deepEqual((await snapshot()).pose.eye,linked.pose.eye,'Pitch control switches modes without moving position');
-  await page.check('#winter');await page.waitForTimeout(50);assert.equal((await snapshot()).mode,'flight','Settings preserve mode');
+  await useControl('#winter','check');await page.waitForTimeout(50);assert.equal((await snapshot()).mode,'flight','Settings preserve mode');
   await page.locator('#place-search').fill('Be');await page.locator('#place-search').press('Escape');await page.locator('#search-clear').click();
   assert.equal((await snapshot()).mode,'flight','Search typing and dismissal preserve mode');
-  await page.uncheck('#winter');
+  await useControl('#winter','uncheck');
   await page.mouse.click(720,560);await page.waitForFunction(()=>window.flytastic.navigationMode==='map');
   const client=await page.context().newCDPSession(page);
   await client.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:2});
@@ -55,7 +60,7 @@ async function checkMapNavigation(label) {
   await page.waitForTimeout(100);assert.notDeepEqual((await snapshot()).pose.eye,beforePinch.pose.eye,'Two-finger pinch zooms');
   await client.send('Emulation.setTouchEmulationEnabled',{enabled:false});await client.detach();
   await page.screenshot({path:`.local/map-navigation-${label}.png`});
-  await page.click('#reset');await ready();await settled();
+  await useControl('#reset-menu','click');await ready();await settled();
   report[`mapNavigation-${label}`]=true;
 }
 async function checkSnowPhotoDetail() {
@@ -101,8 +106,8 @@ async function checkWinter(label) {
   const pose=await page.evaluate(()=>window.flytasticSession.camera());
   const canvas=page.locator(label==='original'?'#scene':'#cesium-scene canvas');
   const before=await canvas.screenshot();
-  await page.check('#winter');
-  await page.locator('#snow-line').fill('0');await page.locator('#snow-line').dispatchEvent('input');
+  await useControl('#winter','check');
+  await useControl('#snow-line','fill','0');await page.locator('#snow-line').dispatchEvent('input');
   await page.waitForFunction(()=>window.flytastic.winter&&window.flytastic.snowLine===0);
   await page.waitForTimeout(1200);
   const snowy=await canvas.screenshot();
@@ -112,10 +117,10 @@ async function checkWinter(label) {
   assert.equal(await page.evaluate(()=>window.flytastic.error),'');
   assert.equal(new URL(page.url()).searchParams.get('winter'),'1');
   await page.screenshot({path:`.local/winter-${label}.png`});
-  await page.locator('#snow-line').fill('3500');await page.locator('#snow-line').dispatchEvent('input');
+  await useControl('#snow-line','fill','3500');await page.locator('#snow-line').dispatchEvent('input');
   await page.waitForTimeout(300);
   assert.notDeepEqual(await canvas.screenshot(),snowy,'Snow line changes rendered snow coverage');
-  await page.uncheck('#winter');
+  await useControl('#winter','uncheck');
   await page.locator('#snow-line').evaluate(el=>{el.value='1600';el.dispatchEvent(new Event('input'));});
   await page.waitForFunction(()=>!window.flytastic.winter&&window.flytastic.snowLine===1600);
   assert.equal(await page.locator('#snow-settings').isVisible(),false);
@@ -132,23 +137,23 @@ async function checkPitch(pointer=false){
     await slider.focus();await slider.press('Home');
     await page.waitForFunction(()=>Math.abs(window.flytastic.pitch+Math.PI/3)<1e-9);
     assert.equal(await page.evaluate(()=>window.flytastic.flightActive),false);
-    await page.click('#fly');await page.waitForTimeout(250);
+    await useControl('#fly','click');await page.waitForTimeout(250);
     assert.ok(Math.abs(await page.evaluate(()=>window.flytastic.pitch)+Math.PI/3)<1e-9,'Flight retains the selected downward pitch');
     await slider.press('End');await page.waitForFunction(()=>Math.abs(window.flytastic.pitch-Math.PI/3)<1e-9);
     await page.waitForTimeout(250);assert.ok(Math.abs(await page.evaluate(()=>window.flytastic.pitch)-Math.PI/3)<1e-9);
-    await page.click('#fly');
+    await useControl('#fly','click');
   }
-  await page.click('#reset');await ready();await settled();
+  await useControl('#reset-menu','click');await ready();await settled();
 }
 try {
   for(let i=0;i<100;i++){try{if((await fetch(`${base}/api/models`)).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));}
   const models=await fetch(`${base}/api/models`).then(r=>r.json());assert.deepEqual(models.map(m=>m.id),['original','swisstopo']);
   assert.equal((await fetch(`${base}/api/model?model=streaming`)).status,404);
   assert.equal((await fetch(`${base}/vendor/cesium/%2e%2e%5c%2e%2e%5cpackage.json`)).status,403);
-  browser=await chromium.launch({channel:'msedge',headless:true});page=await browser.newPage({viewport:{width:1440,height:960}});
+  browser=await chromium.launch({channel:process.env.FLYTASTIC_TEST_BROWSER||'msedge',headless:true});page=await browser.newPage({viewport:{width:1440,height:960}});
   page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>requests.push({phase,url:r.url()}));
   if(models[0].available) {
-    await page.goto(`${base}/?model=original`);await ready();await settled();
+    await page.goto(`${base}/?detail=0&model=original`);await ready();await settled();
     assert.equal(await page.locator('#model option').count(),2);
     assert.equal(await page.locator('#renderer,#height-mode').count(),0);
     assert.equal(await page.locator('#swisstopo-settings').isVisible(),false);
@@ -157,8 +162,8 @@ try {
     await checkWinter('original');
     await checkPitch();report.originalPitchControl=true;
     await checkMapNavigation('original');
-    await page.selectOption('#model','swisstopo');
-  }else await page.goto(`${base}/?model=swisstopo`);
+    await useControl('#model','selectOption','swisstopo');
+  }else await page.goto(`${base}/?detail=0&model=swisstopo`);
   phase='ground';await ready();await settled();
   await checkSnowPhotoDetail();
   assert.equal(await page.locator('#flattened').isChecked(),true);
@@ -167,7 +172,7 @@ try {
   await checkMapNavigation('ground');
   report.ground=await page.evaluate(()=>({status:window.flytastic,pose:window.flytasticSession.camera(),height:window.flytasticSession.sampleHeight(632,173)}));
   assert.equal(report.ground.status.rendererId,'cesium');assert.equal(report.ground.status.model,'swisstopo');
-  phase='surface';await page.uncheck('#flattened');await ready();
+  phase='surface';await useControl('#flattened','uncheck');await ready();
   await page.waitForFunction(()=>window.flytastic?.flattened===false&&window.flytastic.surface?.raised>0,null,{timeout:180000});
   await settled();
   report.surface=await page.evaluate(()=>({status:window.flytastic,pose:window.flytasticSession.camera(),height:window.flytasticSession.sampleHeight(632,173)}));
@@ -178,20 +183,20 @@ try {
   await page.evaluate(()=>{window.surfaceCanvas=document.querySelector('#cesium-scene canvas');});
   const rasterRequests=()=>requests.filter(r=>r.url.includes('.tif')||r.url.includes('/api/stac/')).length;
   const beforeSwitch=rasterRequests(),switched=Date.now();
-  await page.check('#flattened');await settled();
-  await page.uncheck('#flattened');await settled();
+  await useControl('#flattened','check');await settled();
+  await useControl('#flattened','uncheck');await settled();
   assert.equal(await page.evaluate(()=>window.surfaceCanvas===document.querySelector('#cesium-scene canvas')),true,'Checkbox reuses the viewer');
   assert.equal(rasterRequests(),beforeSwitch,'Returning to the same surface uses cached heights');
   assert.deepEqual(await page.evaluate(()=>window.flytasticSession.camera()),report.surface.pose);
   report.warmSwitchMs=Date.now()-switched;
   await page.screenshot({path:'.local/swisstopo-surface.png'});
   await checkMapNavigation('surface');
-  await page.evaluate(()=>window.flytasticMetrics.reset());await page.click('#fly');await page.waitForTimeout(5000);await page.click('#fly');
+  await page.evaluate(()=>window.flytasticMetrics.reset());await useControl('#fly','click');await page.waitForTimeout(5000);await useControl('#fly','click');
   report.flight=await page.evaluate(()=>({status:window.flytastic,performance:window.flytasticMetrics.snapshot()}));assert.equal(report.flight.status.glError,0);
-  await page.selectOption('#destination','lucerne');
+  await useControl('#destination','selectOption','lucerne');
   await page.waitForFunction(()=>window.flytastic?.ready&&window.flytastic.eye[0]===668&&window.flytastic.eye[2]===-213,null,{timeout:180000});
   report.lucerne=await page.evaluate(()=>window.flytastic);
-  phase='restored';const pose=await page.evaluate(()=>window.flytasticSession.camera());await page.check('#flattened');await ready();await settled();
+  phase='restored';const pose=await page.evaluate(()=>window.flytasticSession.camera());await useControl('#flattened','check');await ready();await settled();
   assert.deepEqual(await page.evaluate(()=>window.flytasticSession.camera()),pose);assert.equal(await page.evaluate(()=>window.flytastic.flattened),true);
   assert.ok(!requests.some(r=>r.phase==='surface'&&r.url.includes('/api/tile/')),'Cesium uses no local imagery');
   await page.setViewportSize({width:390,height:844});await page.waitForTimeout(250);

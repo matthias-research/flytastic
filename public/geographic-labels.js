@@ -9,11 +9,12 @@ export function createGeographicLabels(renderer) {
   const credits=document.getElementById('overlay-credits'),message=document.getElementById('overlay-status');
   const controller=new AbortController(),signal=controller.signal;
   const groups={villages:[],peaks:[]},enabled={},status={villages:'loading',peaks:'loading',flags:'loading',villageFlags:'loading',villageImages:0,shown:0};
+  const loadErrors={};
   let selected=[],next=0,flags,image,villageFlags,villageImage,destroyed=false;
   const controls={villages:document.getElementById('village-names'),peaks:document.getElementById('mountain-peaks')};
   const params=new URLSearchParams(location.search);
   function report() {
-    message.textContent=Object.entries(status).filter(([,value])=>value==='error').map(([key])=>`${key==='villageFlags'?'Village-specific flags':key==='flags'?'Flags':key==='peaks'?'Mountain peaks':'Village names'} unavailable.`).join(' ');
+    message.textContent=Object.entries(status).filter(([,value])=>value==='error').map(([key])=>`${key==='villageFlags'?'Village-specific flags':key==='flags'?'Flags':key==='peaks'?'Mountain peaks':'Village names'} unavailable${loadErrors[key]?`: ${loadErrors[key]}`:'.'}`).join(' ');
     credits.hidden=!Object.keys(groups).some(key=>enabled[key]&&status[key]==='ready');
   }
   for(const [key,control] of Object.entries(controls)) {
@@ -23,9 +24,14 @@ export function createGeographicLabels(renderer) {
       const url=new URL(location.href);url.searchParams.set(key,enabled[key]?'1':'0');history.replaceState(null,'',url);report();
     };
   }
+  async function asset(file,max,timeout=60000) {
+    for(let attempt=0;attempt<2;attempt++) {
+      try{return await fetchFlagBytes(`/overlays/${file}`,AbortSignal.any([signal,AbortSignal.timeout(timeout)]),max);}
+      catch(error){if(signal.aborted||attempt||!['TimeoutError','TypeError'].includes(error.name)&&!/HTTP (429|5\d\d)/.test(error.message))throw error;}
+    }
+  }
   async function json(file,max=2*1024*1024) {
-    const bytes=await fetchFlagBytes(`/overlays/${file}`,AbortSignal.any([signal,AbortSignal.timeout(15000)]),max);
-    return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+    return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await asset(file,max,30000)));
   }
   async function load(key,file) {
     try {
@@ -44,28 +50,30 @@ export function createGeographicLabels(renderer) {
       if(destroyed)return;
       status[key]='ready';controls[key].disabled=false;next=0;
       if(key==='villages')loadFlags();
-    } catch(error) {if(!destroyed){status[key]='error';console.warn(`Optional ${key} overlay: ${error.message}`);}}
+    } catch(error) {if(!destroyed){status[key]='error';loadErrors[key]=error.message;console.warn(`Optional ${key} overlay: ${error.message}`);}}
     report();
   }
   async function loadFlags() {
     let url;
     try {
       flags=validatePlaceFlags(await json('flags.json'),groups.villages);
-      const bytes=await fetchFlagBytes(`/overlays/${flags.sheet.file}`,AbortSignal.any([signal,AbortSignal.timeout(15000)]),8*1024*1024);
+      // Start village artwork alongside the much larger municipality sheet.
+      loadVillageFlags(flags);
+      const bytes=await asset(flags.sheet.file,8*1024*1024);
       const header=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
       if(bytes.length<24||header.getUint32(0)!==0x89504e47||header.getUint32(16)!==flags.sheet.width||header.getUint32(20)!==flags.sheet.height)throw Error('Invalid flag image');
       url=URL.createObjectURL(new Blob([bytes],{type:'image/png'}));
       const decoded=new Image();decoded.src=url;await decoded.decode();
-      if(!destroyed){image=decoded;status.flags='ready';next=0;loadVillageFlags();}
-    } catch(error){if(!destroyed){status.flags='error';flags=undefined;console.warn(`Optional flags: ${error.message}`);}}
+      if(!destroyed){image=decoded;status.flags='ready';next=0;}
+    } catch(error){if(!destroyed){status.flags='error';loadErrors.flags=error.message;console.warn(`Optional flags: ${error.message}`);}}
     finally{if(url)URL.revokeObjectURL(url);report();}
   }
-  async function loadVillageFlags() {
+  async function loadVillageFlags(base) {
     let url;
     try {
-      const assets=validateVillageFlags(await json('village-flags.json'),groups.villages,flags);
+      const assets=validateVillageFlags(await json('village-flags.json'),groups.villages,base);
       if(assets.sheet) {
-        const bytes=await fetchFlagBytes(`/overlays/${assets.sheet.file}`,AbortSignal.any([signal,AbortSignal.timeout(15000)]),8*1024*1024);
+        const bytes=await asset(assets.sheet.file,8*1024*1024);
         const h=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
         if(bytes.length<24||h.getUint32(0)!==0x89504e47||h.getUint32(16)!==assets.sheet.width||h.getUint32(20)!==assets.sheet.height)throw Error('Invalid village image');
         url=URL.createObjectURL(new Blob([bytes],{type:'image/png'}));
@@ -73,12 +81,12 @@ export function createGeographicLabels(renderer) {
         if(destroyed)return;villageImage=decoded;
       }
       if(!destroyed){villageFlags=assets;status.villageFlags='ready';status.villageImages=assets.mapping.size;next=0;}
-    } catch(error){if(!destroyed){status.villageFlags='error';console.warn(`Optional village images: ${error.message}`);}}
+    } catch(error){if(!destroyed){status.villageFlags='error';loadErrors.villageFlags=error.message;console.warn(`Optional village images: ${error.message}`);}}
     finally{if(url)URL.revokeObjectURL(url);report();}
   }
   load('villages','villages.json');load('peaks','peaks.json');
   return {
-    get status(){return {...status,enabled:{...enabled},counts:{villages:groups.villages.length,peaks:groups.peaks.length}};},
+    get status(){return {...status,errors:{...loadErrors},enabled:{...enabled},counts:{villages:groups.villages.length,peaks:groups.peaks.length}};},
     frame(state,now) {
       const width=canvas.clientWidth,height=canvas.clientHeight,dpr=Math.min(devicePixelRatio,2);
       if(canvas.width!==Math.round(width*dpr)||canvas.height!==Math.round(height*dpr)){canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr);}
@@ -109,13 +117,13 @@ export function createGeographicLabels(renderer) {
           selected.push({p,altitude,text,distance});count[p.group]++;
         }
       }
-      const blocked=[...document.querySelectorAll('header,aside,.place-search,.flight-controls,footer,#message,#renderer-credits,#overlay-credits')]
+      const blocked=[...document.querySelectorAll('header,aside,.place-search,.flight-controls,footer,#message,#renderer-credits,#overlay-credits,#view-menu,#locate,.telemetry,#house-card')]
         .filter(el=>!el.hidden).map(el=>el.getBoundingClientRect()).filter(r=>r.width&&r.height);
       ctx.font='600 14px "Segoe UI",sans-serif';ctx.textAlign='center';ctx.textBaseline='bottom';ctx.lineJoin='round';ctx.lineWidth=3;
       for(const {p,altitude,text} of selected) {
         if(!enabled[p.group])continue;
         const pixel=renderer.projectLabel(p,altitude,state);if(!pixel)continue;
-        const flag=p.group==='villages'&&image&&resolvePlaceFlag(p.id,flags,villageFlags),hasFlag=Boolean(flag);
+        const flag=p.group==='villages'&&resolvePlaceFlag(p.id,flags,villageFlags),hasFlag=Boolean(flag&&(flag.sheet==='village'?villageImage:image));
         const box=labelBox(pixel,ctx.measureText(text).width,hasFlag);
         if(box.left<0||box.right>width||box.top<0||box.bottom>height||blocked.some(b=>overlaps(box,b)))continue;
         blocked.push(box);ctx.strokeStyle='#172b31';ctx.fillStyle=p.group==='peaks'?'#fff0bf':'#ffffff';

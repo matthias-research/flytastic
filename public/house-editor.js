@@ -1,4 +1,4 @@
-import {frameCorners,homography,project,pickFace,loadHouseModel,sub,remapFaceEdits,faceToAtlas,faceSignature,faceBoundaryEdges} from './house-geometry.js';
+import {frameCorners,homography,project,pickFace,sub,remapFaceEdits,faceToAtlas,faceSignature,faceBoundaryEdges} from './house-geometry.js';
 import {bakeAtlas,readImage} from './house-atlas.js';
 import {createHouseViews} from './house-views.js';
 import {sourceKey} from './house-source.js';
@@ -7,19 +7,21 @@ import {extractBuilding,demoTriangles} from './house-building.js';
 
 const $=id=>document.getElementById(id),C=window.Cesium,canvas=$('alignment'),ctx=canvas.getContext('2d');
 const api='/api/house-textures';
-let source,id,house,record,user,faceId,image,imageUrl,handles,model,dirty=false,busy=false,previewVersion=0;
+let source,id,house,record,user,faceId,image,imageUrl,handles,dirty=false,busy=false,previewVersion=0;
 let view={scale:1,x:0,y:0},drag;
 let launchView;
-let photoLoad=0,loadingPhoto=false;
+let photoLoad=0,loadingPhoto=false,baseline=0;
 let photoSession=0,selectionVersion=0;const workingAlignments=new Map();
 let geometryKey,geometryPromise;
+let preparationMode;
+let openingTexture,savedTexture;
 function geometryFor(selected) {
   const key=sourceKey(selected);
   if(key!==geometryKey){geometryKey=key;geometryPromise=extractBuilding(selected).then(r=>r.triangles);}
   return geometryPromise;
 }
 const face=()=>house?.faces.find(f=>f.id===faceId);
-const message=(text,error=false)=>{$('status').textContent=text;$('status').dataset.error=error;};
+const message=(text,error=false)=>{for(const id of ['status','review-status']){$(id).textContent=text;$(id).dataset.error=error;}};
 async function request(route='',data,method='POST') {
   const response=await fetch(api+route,data===undefined?{}:{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
   const result=await response.json();if(!response.ok)throw Error(result.error||'Request failed.');
@@ -28,22 +30,21 @@ async function request(route='',data,method='POST') {
 const guard=fn=>async(...args)=>{try{await fn(...args);}catch(e){message(e.message,true);}};
 const asData=blob=>new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(Error('Could not read image.'));r.readAsDataURL(blob);});
 function controls() {
-  $('save').disabled=!house||!image||busy||loadingPhoto||Boolean(record&&(record.slot!=='draft'||record.revision!==record.latest));
+  $('save').disabled=!house||!image||busy||loadingPhoto||Boolean(record&&(record.slot!=='draft'));
   $('publish').disabled=!user||!record||!record.pendingReview||record.slot!=='draft'||busy;
-  $('faces').disabled=busy;
-  $('publish').textContent='Finalize draft';
+  $('faces').disabled=busy;$('camera').disabled=$('file').disabled=busy||loadingPhoto||!house;$('back-to-flytastic').setAttribute('aria-disabled',String(busy));
+  $('publish').textContent='Freigeben';$('discard').disabled=!user||!record||!record.pendingReview||record.slot!=='draft'||busy;$('inspect-approved').disabled=!record?.finalized;$('inspect-draft').disabled=!record;
   $('identity').textContent=user?'Hosting owner':'Everyone can contribute';
-  $('revision').textContent=record?`${record.slot==='rendered'?'Rendered':'Draft'} ${record.revision} · ${record.finalized?'finalized':'provisional'}${record.pendingReview?' · awaiting review':''}`:'Not saved';
+  $('revision').textContent=record?`${record.slot==='rendered'?'Freigegeben':'Entwurf'} ${record.revision} · ${record.pendingReview?'wartet auf Prüfung':'freigegeben'}`:'Noch nicht gespeichert';
   $('logout').hidden=!user;
   $('upgrade-uvs').hidden=!house||house.version>=3;
-  $('upgrade-uvs').disabled=!record||busy||record.slot!=='draft'||record.revision!==record.latest;
-  $('owner-access').hidden=Boolean(user);$('owner-review').hidden=!user;
+  $('upgrade-uvs').disabled=!record||busy||record.slot!=='draft';
+  $('owner-access').hidden=Boolean(user);$('owner-review').hidden=!user;$('selected-face').disabled=!user||busy;$('selected-face').style.pointerEvents=user?'auto':'none';
 }
-const viewer=new C.Viewer('building-view',{globe:false,baseLayer:false,baseLayerPicker:false,geocoder:false,homeButton:false,sceneModePicker:false,navigationHelpButton:false,animation:false,timeline:false,fullscreenButton:false,infoBox:false,selectionIndicator:false,skyBox:false,skyAtmosphere:false});
+const viewer=new C.Viewer('building-view',{baseLayer:false,baseLayerPicker:false,geocoder:false,homeButton:false,sceneModePicker:false,navigationHelpButton:false,animation:false,timeline:false,fullscreenButton:false,infoBox:false,selectionIndicator:false,skyBox:false,skyAtmosphere:false});
 viewer.scene.backgroundColor=C.Color.fromCssColorString('#223b44');viewer.scene.screenSpaceCameraController.minimumZoomDistance=1;
 viewer.scene.renderError.addEventListener((scene,error)=>message(`3D preview: ${error.message}`,true));
 const views=createHouseViews(C,viewer);
-views.landscape.scene.renderError.addEventListener((scene,error)=>message(`Landscape preview: ${error.message}`,true));
 function resetView(){views.reset();}
 function outline() {
   views.outline(face(),house);
@@ -51,19 +52,27 @@ function outline() {
 async function updateSavedTexture() {
   if(!house)return;
   const version=++previewVersion,currentHouse=house;
-  const texture=record?.atlas||(await bakeAtlas(currentHouse,{})).toDataURL('image/jpeg',.92);if(version!==previewVersion)return;
-  const [nextModel]=await Promise.all([loadHouseModel(C,viewer,currentHouse,texture),views.preview(currentHouse,texture)]);
-  if(version!==previewVersion){viewer.scene.primitives.remove(nextModel);return;}
-  if(model)viewer.scene.primitives.remove(model);model=nextModel;$('atlas-preview').src=texture;
+  const url=record?.atlas;
+  let texture=savedTexture?.url===url?savedTexture?.data:undefined;
+  if(!texture&&url) {
+    const response=await fetch(url);if(!response.ok)throw Error('Reload the draft before editing.');
+    texture=await asData(await response.blob());
+  }
+  texture||=(await bakeAtlas(currentHouse,{})).toDataURL('image/jpeg',.92);
+  if(version!==previewVersion)return;savedTexture={url,data:texture};
+  openingTexture??=texture;
+  await views.preview(currentHouse,texture);if(version!==previewVersion)return;
+  $('atlas-preview').src=url||texture;
 }
 function fit() {
-  if(!image)return;const scale=Math.min((canvas.width-100)/image.width,(canvas.height-100)/image.height);
+  if(!image)return;const scale=Math.max(.001,Math.min((canvas.width-60)/image.width,(canvas.height-60)/image.height));
   view={scale,x:(canvas.width-image.width*scale)/2,y:(canvas.height-image.height*scale)/2};draw();
 }
 function syncHandle() {
   const p=handles?.[+$('handle').value];$('handle-x').value=p?Math.round(p[0]):'';$('handle-y').value=p?Math.round(p[1]):'';
 }
 function draw() {
+  if(house&&face())views.livePreview(house,face(),image,handles,imageUrl);
   $('photo-dropzone').classList.toggle('has-photo',Boolean(image));
   ctx.clearRect(0,0,canvas.width,canvas.height);if(!image){syncHandle();return;}
   ctx.save();ctx.translate(view.x,view.y);ctx.scale(view.scale,view.scale);ctx.drawImage(image,0,0);
@@ -73,7 +82,7 @@ function draw() {
       for(const edge of faceBoundaryEdges(house,face())){const [a,b]=edge.points.map(p=>project(h,p));ctx.moveTo(...a);ctx.lineTo(...b);}ctx.stroke();
       ctx.beginPath();handles.forEach((p,i)=>ctx[i?'lineTo':'moveTo'](...p));ctx.closePath();ctx.strokeStyle='#ffffff88';ctx.setLineDash([6/view.scale,6/view.scale]);ctx.stroke();ctx.setLineDash([]);
     }catch{}
-    handles.forEach((p,i)=>{ctx.beginPath();ctx.arc(...p,10/view.scale,0,Math.PI*2);ctx.fillStyle=i===+$('handle').value?'#fff':'#e4b34f';ctx.fill();ctx.strokeStyle='#112c38';ctx.stroke();ctx.font=`bold ${12/view.scale}px system-ui`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#102b38';ctx.fillText(i+1,...p);});
+    handles.forEach((p,i)=>{ctx.beginPath();ctx.arc(...p,Math.max(10,14*canvas.width/canvas.clientWidth)/view.scale,0,Math.PI*2);ctx.fillStyle=i===+$('handle').value?'#fff':'#e4b34f';ctx.fill();ctx.strokeStyle='#112c38';ctx.stroke();ctx.font=`bold ${12/view.scale}px system-ui`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#102b38';ctx.fillText(i+1,...p);});
   }ctx.restore();syncHandle();
 }
 function resetHandles() {
@@ -94,7 +103,7 @@ async function selectFace(selected,reset=false) {
     else dirty=true;
   }else dirty=false;
   draw();controls();
-  message(image?'Adjust this face freely. Save applies only this face to the house texture.':'Choose or drop a photo, select a face, and adjust its alignment. The texture changes only when you save.');
+  message(image?'Live-Vorschau · Speichern übernimmt diese Fläche und kehrt zur Karte zurück.':'Fläche antippen und ein Foto aufnehmen oder öffnen.');
 }
 $('faces').onchange=guard(()=>selectFace($('faces').value));
 async function loadPhoto(file) {
@@ -104,12 +113,12 @@ async function loadPhoto(file) {
   const formats={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp'};
   const type=file.type==='image/jpg'?'image/jpeg':file.type||formats[file.name.split('.').pop().toLowerCase()];
   if(!Object.values(formats).includes(type))throw Error('Choose a JPEG, PNG, or WebP photo.');
-  if(file.size>10*1024*1024)throw Error('Photo must be under 10 MiB.');
+  if(file.size>30*1024*1024)throw Error('Das Foto darf höchstens 30 MiB gross sein.');
   const generation=++photoLoad;loadingPhoto=true;controls();message('Loading photo…');
   try {
-    const data=await asData(file.type===type?file:new Blob([file],{type})),loaded=await readImage(data);
+    let data=await asData(file.type===type?file:new Blob([file],{type}));const raw=new Image();raw.src=data;await raw.decode();const max=4096,scale=Math.min(1,max/Math.max(raw.naturalWidth,raw.naturalHeight));if(scale<1){const resized=document.createElement('canvas');resized.width=Math.round(raw.naturalWidth*scale);resized.height=Math.round(raw.naturalHeight*scale);resized.getContext('2d').drawImage(raw,0,0,resized.width,resized.height);data=resized.toDataURL('image/jpeg',.94);}const loaded=await readImage(data);
     if(generation!==photoLoad)return;
-    photoSession++;imageUrl=data;image=loaded;fit();resetHandles();message('Select a face and adjust the handles freely. Save applies the photo to that face.');
+    photoSession++;imageUrl=data;image=loaded;handles=undefined;fit();resetHandles();message('Live-Vorschau · Speichern übernimmt diese Fläche und kehrt zur Karte zurück.');
   }catch(e){if(generation===photoLoad)throw e;}
   finally{if(generation===photoLoad){loadingPhoto=false;controls();}}
 }
@@ -135,11 +144,14 @@ window.addEventListener('dragover',e=>{if(hasFiles(e))e.preventDefault();});
 window.addEventListener('drop',e=>{if(hasFiles(e)){e.preventDefault();clearDrop();message('Drop the photo onto the image alignment view.',true);}});
 window.addEventListener('dragend',clearDrop);
 const point=e=>{const r=canvas.getBoundingClientRect();return [(e.clientX-r.left)*canvas.width/r.width,(e.clientY-r.top)*canvas.height/r.height];};
+const pointers=new Map();let pinch;
 canvas.onpointerdown=e=>{
-  if(!image||busy)return;const p=point(e),index=handles.findIndex(q=>Math.hypot(q[0]*view.scale+view.x-p[0],q[1]*view.scale+view.y-p[1])<20);
+  if(!image||busy)return;pointers.set(e.pointerId,[e.clientX,e.clientY]);if(pointers.size===2){const pts=[...pointers.values()];pinch={distance:Math.hypot(pts[0][0]-pts[1][0],pts[0][1]-pts[1][1]),view:{...view},center:point({clientX:(pts[0][0]+pts[1][0])/2,clientY:(pts[0][1]+pts[1][1])/2})};drag=null;canvas.setPointerCapture(e.pointerId);return;}
+  if(!image||busy)return;const p=point(e),index=handles.findIndex(q=>Math.hypot(q[0]*view.scale+view.x-p[0],q[1]*view.scale+view.y-p[1])<Math.max(20,24*canvas.width/canvas.clientWidth));
   if(index>=0)$('handle').value=index;drag={index,point:p,view:{...view}};canvas.setPointerCapture(e.pointerId);draw();
 };
 canvas.onpointermove=e=>{
+  if(pointers.has(e.pointerId))pointers.set(e.pointerId,[e.clientX,e.clientY]);if(pinch&&pointers.size===2){const pts=[...pointers.values()],p=point({clientX:(pts[0][0]+pts[1][0])/2,clientY:(pts[0][1]+pts[1][1])/2}),scale=Math.max(.02,Math.min(15,pinch.view.scale*Math.hypot(pts[0][0]-pts[1][0],pts[0][1]-pts[1][1])/Math.max(1,pinch.distance)));view={scale,x:p[0]-(pinch.center[0]-pinch.view.x)*scale/pinch.view.scale,y:p[1]-(pinch.center[1]-pinch.view.y)*scale/pinch.view.scale};draw();return;}
   if(!drag)return;const p=point(e);
   if(drag.index<0){view.x=drag.view.x+p[0]-drag.point[0];view.y=drag.view.y+p[1]-drag.point[1];}
   else {
@@ -147,7 +159,7 @@ canvas.onpointermove=e=>{
     try{homography(frameCorners(face()),next);handles=next;dirty=true;controls();}catch(e){message(e.message,true);}
   }draw();
 };
-canvas.onpointerup=canvas.onpointercancel=()=>{drag=null;};
+canvas.onpointerup=canvas.onpointercancel=e=>{pointers.delete(e.pointerId);pinch=null;drag=null;};
 canvas.addEventListener('wheel',e=>{if(!image)return;e.preventDefault();const p=point(e),scale=Math.max(.02,Math.min(15,view.scale*Math.exp(-e.deltaY*.001)));view.x=p[0]-(p[0]-view.x)*scale/view.scale;view.y=p[1]-(p[1]-view.y)*scale/view.scale;view.scale=scale;draw();},{passive:false});
 $('handle').onchange=draw;
 for(const key of ['handle-x','handle-y'])$(key).onchange=guard(()=>{
@@ -156,21 +168,19 @@ for(const key of ['handle-x','handle-y'])$(key).onchange=guard(()=>{
 $('provenance').oninput=()=>{dirty=true;controls();};
 $('fit').onclick=fit;$('reset-alignment').onclick=resetHandles;$('reset-view').onclick=()=>house&&resetView();
 $('save').onclick=guard(async()=>{
-  if(busy||loadingPhoto||!image)return;if(record&&(record.slot!=='draft'||record.revision!==record.latest))throw Error('Reload the draft before editing.');busy=true;controls();message('Baking and saving the 4K draft texture…');
+  if(busy||loadingPhoto||!image)return;if(record&&(record.slot!=='draft'))throw Error('Reload the draft before editing.');busy=true;controls();message('4K-Textur wird gespeichert …');await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
   try {
-    const baked=await bakeAtlas(house,{[faceId]:{image:imageUrl,handles}},undefined,record?.atlas);
-    record=await request(`/${id}/save`,{source,house:compactHouse(house),face:faceId,atlas:baked.toDataURL('image/jpeg',.92),baseRevision:record?.latest||0,provenance:$('provenance').value});
-    dirty=false;rememberAlignment();await updateSavedTexture();history.replaceState(null,'',`/house-editor.html?id=${id}`);
-    message(record.finalized?'Draft saved for owner review. Flytastic keeps the finalized texture.':'Draft saved and shown provisionally in Flytastic, awaiting owner review.');
-    if(user)refreshReviews().catch(()=>{});
+    const baked=await bakeAtlas(house,{[faceId]:{image:imageUrl,handles}},undefined,savedTexture?.data);
+    record=await request(`/${id}/save`,{source,house:compactHouse(house),face:faceId,atlas:baked.toDataURL('image/jpeg',.92),baseRevision:record?.latest||baseline,provenance:$('provenance').value});
+    dirty=false;views.clearLivePreview();location.assign($('back-to-flytastic').href);
   }finally{busy=false;controls();}
 });
 async function publish(revision) {
-  if(busy)return;busy=true;controls();try{record=await request(`/${id}/publish`,{revision,baseRevision:record.latest});controls();message('Draft finalized. Flytastic will render this texture.');await refreshReviews();}finally{busy=false;controls();}
+  if(busy)return;busy=true;controls();try{record=await request(`/${id}/publish`,{revision,baseRevision:record.latest});controls();message('Textur freigegeben.');await refreshReviews();}finally{busy=false;controls();}
 }
 $('publish').onclick=guard(()=>publish(record.revision));
 $('upgrade-uvs').onclick=guard(async()=>{
-  if(busy||!record||record.revision!==record.latest)return;
+  if(busy||!record||record.slot!=='draft')return;
   busy=true;controls();message('Optimizing texture space and transferring the saved texture…');
   try {
     const selected=faceSignature(house,face()),prepared=await prepareLayout({source,triangles:await geometryFor(source),upgrade:true,baseRevision:record.latest});
@@ -184,16 +194,16 @@ $('upgrade-uvs').onclick=guard(async()=>{
 });
 $('reload').onclick=guard(async()=>{
   if(!house){await boot();return;}
-  const next=await request(`/${id}`);if(next){record=next;house=next.house;populateFaces();}await selectFace(faceId,true);await updateSavedTexture();
+  const next=await request(`/${id}`);if(!next)throw Error('Diese Textur wurde entfernt. Bitte die Ansicht schliessen und das Haus erneut auswählen.');record=next;house=next.house;populateFaces();if(!face())faceId=house.faces[0].id;await selectFace(faceId,true);await updateSavedTexture();controls();
 });
 $('owner-access').onsubmit=guard(async e=>{
-  e.preventDefault();const result=await request('/owner/login',{key:$('owner-key').value});user=result.user;$('owner-key').value='';controls();await refreshReviews();message('Owner controls unlocked. Review the draft before finalizing.');
+  e.preventDefault();const result=await request('/owner/login',{key:$('owner-key').value});user=result.user;$('owner-key').value='';controls();await refreshReviews();message('Prüfansicht entsperrt. Entwurf vor der Freigabe ansehen.');
 });
 $('logout').onclick=guard(async()=>{await request('/logout',{});user=null;controls();$('reviews').replaceChildren();message('Owner controls locked. You can continue contributing.');});
 async function refreshReviews() {
   if(!user)return;const pending=await request('/reviews');$('reviews').replaceChildren();
-  for(const item of pending){const li=document.createElement('li'),link=document.createElement('a');link.href=`/house-editor.html?id=${item.id}`;link.textContent=`Draft ${item.latest} · ${item.finalized?'new changes':'provisional'} · ${new Date(item.date).toLocaleString()}`;li.append(link);$('reviews').append(li);}
-  $('review-count').textContent=`${pending.length} draft${pending.length===1?'':'s'} awaiting review`;
+  for(const item of pending){const li=document.createElement('li'),link=document.createElement('a');link.href=`/house-editor.html?id=${item.id}&review=1`;link.textContent=`Entwurf ${item.latest} · ${item.finalized?'Änderungen':'noch nicht freigegeben'} · ${new Date(item.date).toLocaleString()}`;li.append(link);$('reviews').append(li);}
+  $('review-count').textContent=`${pending.length} ${pending.length===1?'Haus wartet':'Häuser warten'} auf Prüfung`;
 }
 $('reviews-load').onclick=guard(refreshReviews);
 $('history-load').onclick=guard(async()=>{
@@ -216,14 +226,28 @@ function populateFaces() {
   $('building-info').textContent=`${house.faces.length} faces · ${house.optimization?`${Math.round(house.optimization.coverage*100)}% texture coverage`:house.version>=2?'upright UVs':'legacy UVs'}`;
 }
 async function prepareLayout(data) {
+  if(preparationMode==='browser') {
+    const cached=await request('/prepare',{source:data.source,upgrade:data.upgrade,baseRevision:data.baseRevision});
+    if(!cached.requiresPreparation)return cached;
+    message('Preparing the texture layout…');
+    const layout=await new Promise((resolve,reject)=>{
+      const worker=new Worker('/house-prepare-worker.js',{type:'module'});
+      const timer=setTimeout(()=>finish(Error('Texture layout preparation timed out. Please try again.')),90000);
+      function finish(error,house){clearTimeout(timer);worker.terminate();error?reject(error):resolve(house);}
+      worker.onmessage=({data})=>{if(data.stage)message(data.stage+'…');else finish(data.error?Error(data.error):null,data.house);};
+      worker.onerror=event=>finish(Error(event.message||'Texture layout preparation failed.'));
+      worker.postMessage({triangles:data.triangles});
+    });
+    return request('/prepare',{...data,house:layout});
+  }
   let finished=false;
   message('Preparing a high-quality texture layout. This runs once for each house…');
   const poll=setInterval(async()=>{try{const status=await request(`/preparation/${id}`);if(!finished&&status.stage)message(status.stage+'…');}catch{}},600);
   try{return await request('/prepare',data);}finally{finished=true;clearInterval(poll);}
 }
 async function boot() {
-  ({user}=await request('/session'));controls();
-  const query=new URLSearchParams(location.search);
+  ({user,preparation:preparationMode}=await request('/session'));controls();
+  const query=new URLSearchParams(location.search);if(query.has('review'))$('review-dialog').showModal();if(query.has('review')&&!query.has('id')){message('Haus aus der Prüfliste auswählen.');if(user)await refreshReviews();return;}
   if(query.has('id')){id=query.get('id');record=await request(`/${id}`);if(!record)throw Error('No saved texture found.');source=record.source;house=record.house;}
   else {
     const isDemo=query.has('demo');
@@ -238,13 +262,50 @@ async function boot() {
     else house=(await prepareLayout({source,triangles:await geometryFor(source)})).house;
     if(isDemo)document.querySelector('header strong').textContent='House texture workshop · demo house';
   }
+  if(!record)baseline=(await request(`/${id}?baseline=1`))?.latest||0;
   populateFaces();views.start(house,source,id,launchView);
   const largest=[...house.faces].sort((a,b)=>b.width*b.height-a.width*a.height)[0];
   const clicked=launchView?.rayDirection&&launchView?.position?pickFace(house,sub(launchView.position,house.origin),launchView.rayDirection):undefined;
-  await selectFace(clicked||largest.id,true);await updateSavedTexture();resetView();
-  window.houseWorkshop={get state(){return {id,house,record,faceId,handles,user,dirty,views:views.state};},selectFace,preview:updateSavedTexture,viewer,landscape:views.landscape};
-  if(user)await refreshReviews();
+  await selectFace(clicked||largest.id,true);busy=true;controls();
+  try{await updateSavedTexture();resetView();}finally{busy=false;controls();}
+  window.houseWorkshop={get state(){return {id,house,record,faceId,handles,user,dirty,openingTexture,view:{...view},views:views.state};},selectFace,preview:updateSavedTexture,viewer,landscape:views.landscape};
+  if(user){await refreshReviews();$('selected-face').style.pointerEvents='auto';$('selected-face').style.cursor='pointer';}
 }
 const reviewPoll=setInterval(()=>{if(user&&!busy&&!document.hidden)refreshReviews().catch(()=>{});},30000);
-window.addEventListener('pagehide',()=>{clearInterval(reviewPoll);previewVersion++;picker.destroy();views.dispose();viewer.destroy();});
+window.addEventListener('pagehide',()=>{clearInterval(reviewPoll);photoLoad++;previewVersion++;picker.destroy();views.dispose();viewer.destroy();});
+$('back-to-flytastic').addEventListener('click',e=>{
+  if(busy){e.preventDefault();return;}
+  // The original atlas was never overwritten: removing the local shader restores it.
+  views.clearLivePreview();workingAlignments.clear();dirty=false;
+});
+$('camera').onclick=()=>{if(!busy)$('camera-photo').click();};$('file').onclick=()=>{if(!busy)$('photo').click();};
+$('camera-photo').onchange=guard(async()=>{const file=$('camera-photo').files[0];$('camera-photo').value='';await loadPhoto(file);});
+$('selected-face').onclick=()=>$('review-dialog').showModal();
+$('review-close').onclick=()=>{if(!house)location.href='/?model=swisstopo&detail=1';else $('review-dialog').close();};
+async function inspect(slot) {
+  if(!id||busy)return;busy=true;controls();
+  try {
+    const next=await request(`/${id}?slot=${slot}`);if(!next)throw Error('Diese Textur wurde entfernt.');
+    record=next;house=record.house;populateFaces();if(!face())faceId=house.faces[0].id;
+    // Clear the photo before comparing saved textures; no staged alignment is applied.
+    workingAlignments.clear();photoLoad++;photoSession++;loadingPhoto=false;image=imageUrl=handles=undefined;
+    outline();draw();await updateSavedTexture();$('review-dialog').close();
+  }finally{busy=false;controls();}
+}
+$('inspect-draft').onclick=guard(()=>inspect('draft'));$('inspect-approved').onclick=guard(()=>inspect('rendered'));
+$('discard').onclick=guard(async()=>{
+  if(!record||busy)return;busy=true;controls();
+  try {
+    const result=await request(`/${id}/discard`,{revision:record.revision,baseRevision:record.latest});
+    if(result.removed){location.href='/house-editor.html?review=1';return;}
+    record=result;house=record.house;populateFaces();if(!face())faceId=house.faces[0].id;
+  }finally{busy=false;controls();}
+  await selectFace(faceId,true);await updateSavedTexture();await refreshReviews();
+  message('Änderungen verworfen · Die freigegebene Textur ist wieder sichtbar.');
+});
+// Owner review stays out of the four-button contribution toolbar.
+window.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('review-dialog').open)$('back-to-flytastic').click();});
+const canvasResize=new ResizeObserver(()=>{const r=canvas.getBoundingClientRect();if(!r.width||!r.height)return;const w=Math.round(r.width*devicePixelRatio),h=Math.round(r.height*devicePixelRatio);if(canvas.width!==w||canvas.height!==h){const sx=w/canvas.width,sy=h/canvas.height;view={scale:view.scale*Math.min(sx,sy),x:view.x*sx,y:view.y*sy};for(const working of workingAlignments.values())working.view={scale:working.view.scale*Math.min(sx,sy),x:working.view.x*sx,y:working.view.y*sy};canvas.width=w;canvas.height=h;draw();}});canvasResize.observe(canvas);
+window.addEventListener('pagehide',()=>canvasResize.disconnect());
+window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
 guard(boot)();

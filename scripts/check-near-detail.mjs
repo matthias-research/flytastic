@@ -5,9 +5,14 @@ import {mkdir,writeFile,appendFile} from 'node:fs/promises';
 import {wgsToSwiss} from '../public/swiss-coordinates.js';
 import {cameraHash} from '../public/camera-state.js';
 
+async function useControl(selector,method='click',value) {
+  if(await page.locator('#view-options').isHidden())await page.click('#view-menu');
+  return page.locator(selector)[method](value);
+}
+
 const port=process.env.TEST_PORT||'3039',base=`http://127.0.0.1:${port}`;
 const server=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:port},windowsHide:true,stdio:['ignore','pipe','pipe']});
-let logs='',browser;server.stdout.on('data',b=>logs+=b);server.stderr.on('data',b=>logs+=b);
+let logs='',browser,page;server.stdout.on('data',b=>logs+=b);server.stderr.on('data',b=>logs+=b);
 const errors=[],requests=[],report={};
 const surface=process.env.DETAIL_SURFACE==='1';
 const isDetail=u=>/swissbuildings3d|vegetation\.3d|\/vendor\/draco\//.test(u);
@@ -16,17 +21,17 @@ await writeFile('.local/near-detail/progress.ndjson','');
 try {
   for(let i=0;i<60;i++){try{if((await fetch(`${base}/api/models`)).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));}
   browser=await chromium.launch({channel:'chrome',headless:true});
-  const page=await browser.newPage({viewport:{width:1440,height:960},deviceScaleFactor:1});
+  page=await browser.newPage({viewport:{width:1440,height:960},deviceScaleFactor:1});
   page.on('pageerror',e=>{errors.push(e.message);console.log('PAGE ERROR',e.message);});
   page.on('console',m=>{if(m.type()==='error')console.log('CONSOLE',m.text().slice(0,400));});
   page.on('request',r=>requests.push(r.url()));
   const [east,north]=wgsToSwiss(8.541347,47.373),pose={eye:[east/1000,.62,-north/1000],yaw:155*Math.PI/180,pitch:-.35,roll:0,speed:180,destination:'interlaken'};
-  await page.goto(`${base}/?model=swisstopo&flattened=1${cameraHash(pose)}`);
+  await page.goto(`${base}/?model=swisstopo&detail=0&flattened=1${cameraHash(pose)}`);
   await page.waitForFunction(()=>window.flytastic?.ready,null,{timeout:120000});
   await page.waitForTimeout(5000);
   assert.equal(requests.some(u=>u.includes('near-detail')||isDetail(u)),false,'Disabled detail makes no module/model requests');
-  await page.check('#near-detail');
-  if(surface)await page.check('#detail-surface');
+  await useControl('#near-detail','check');
+  if(surface)await useControl('#detail-surface','check');
   for(let i=0;i<36;i++) {
     await page.waitForTimeout(5000);const state=await page.evaluate(()=>window.flytastic);
     const snapshot=JSON.stringify({seconds:(i+1)*5,detail:state.nearDetail,error:state.error});console.log(snapshot);await appendFile('.local/near-detail/progress.ndjson',snapshot+'\n');
@@ -36,14 +41,14 @@ try {
   assert.ok(report.loaded.nearDetail.houses>=1&&report.loaded.nearDetail.trees>=1,'Photo-colored houses and trees become visible');
   assert.equal(report.loaded.effectiveFlattened,!surface);
   if(surface){assert.ok(report.loaded.nearDetail.terrain.readyGroups>0);assert.ok(report.loaded.nearDetail.terrain.groundCells>0);assert.equal(report.loaded.nearDetail.terrain.level,16);assert.equal(report.loaded.nearDetail.terrain.error,'');}
-  await page.locator('#house-debug summary').click();
+  await useControl('#house-debug summary');
   await page.evaluate(()=>{
     window.houseUniformChanges=[];
     const original=Cesium.CustomShader.prototype.setUniform;
     window.restoreHouseUniformCheck=()=>{Cesium.CustomShader.prototype.setUniform=original;};
     Cesium.CustomShader.prototype.setUniform=function(name,value){if(name.startsWith('u_house'))window.houseUniformChanges.push({name,value});return original.call(this,name,value);};
   });
-  await page.locator('#house-lights').focus();await page.locator('#house-lights').press('ArrowRight');
+  await useControl('#house-lights','focus');await page.locator('#house-lights').press('ArrowRight');
   assert.equal(await page.locator('#house-lights-value').textContent(),'101%');
   for(const [id,value] of [['house-lights','175'],['house-ambient','35'],['house-walls','#336699']]) {
     await page.locator(`#${id}`).evaluate((el,value)=>{el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));},value);
@@ -57,22 +62,22 @@ try {
   assert.equal(new URL(page.url()).searchParams.get('houseWalls'),'#336699');
   report.houseAppearance={liveUniforms:true,urlSaved:true};
   await page.screenshot({path:`.local/near-detail/${surface?'surface-enabled':'enabled'}.png`});
-  await page.click('#fly');await page.waitForTimeout(1000);
+  await useControl('#fly','click');await page.waitForTimeout(1000);
   const before=await page.evaluate(()=>({pose:window.flytasticSession.camera(),active:window.flytastic.flightActive}));
-  await page.uncheck('#near-detail');await page.waitForTimeout(1500);
+  await useControl('#near-detail','uncheck');await page.waitForTimeout(1500);
   report.off=await page.evaluate(()=>window.flytastic);
   assert.equal(report.off.nearDetail.enabled,false);assert.equal(report.off.flightActive,before.active);
   const count=requests.filter(isDetail).length;
   await page.waitForTimeout(4000);
   assert.equal(requests.filter(isDetail).length,count,'No new detail requests after disabling');
-  await page.click('#fly');
+  await useControl('#fly','click');
   // Preserve the user's raised-surface preference while detail temporarily uses ground.
-  await page.uncheck('#flattened');await page.check('#near-detail');await page.waitForTimeout(1000);
+  await useControl('#flattened','uncheck');await useControl('#near-detail','check');await page.waitForTimeout(1000);
   assert.equal(await page.evaluate(()=>window.flytastic.effectiveFlattened),!surface);
   assert.deepEqual(await page.evaluate(()=>window.flytastic.nearDetail.houseAppearance),{lights:1.75,ambient:.35,walls:'#336699'},'Appearance survives detail disable/enable');
-  await page.uncheck('#near-detail');await page.waitForTimeout(1000);
+  await useControl('#near-detail','uncheck');await page.waitForTimeout(1000);
   assert.equal(await page.evaluate(()=>window.flytastic.effectiveFlattened),false);
-  await page.check('#flattened');
+  await useControl('#flattened','check');
   // Above-ground threshold, even where absolute altitude is already mountainous.
   pose.eye[1]=1.5;
   await page.goto(`${base}/?model=swisstopo&flattened=1&detail=1&houseLights=175&houseAmbient=35&houseWalls=%23336699${cameraHash(pose)}`);
@@ -82,7 +87,7 @@ try {
   assert.equal(await page.locator('#house-lights').inputValue(),'175');
   assert.equal(await page.locator('#house-ambient').inputValue(),'35');
   assert.equal(await page.locator('#house-walls').inputValue(),'#336699');
-  await page.locator('#house-debug summary').click();await page.click('#house-appearance-reset');
+  await useControl('#house-debug summary');await useControl('#house-appearance-reset','click');
   assert.equal(await page.locator('#house-lights-value').textContent(),'100%');
   assert.equal(await page.locator('#house-walls').inputValue(),'#a6a194');
   assert.equal(errors.length,0,errors.join('\n'));

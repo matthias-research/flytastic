@@ -3,6 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build": "node scripts/build-cloudflare.mjs",
+    "deploy": "wrangler deploy",
+    "deploy:preview": "wrangler dev",
+    "test:cloudflare": "node scripts/check-cloudflare.mjs",
+    "test:fullscreen": "node scripts/check-mobile-fullscreen.mjs",
     "start": "node server.mjs",
     "test": "node --test",
     "test:browser": "node scripts/check-viewer.mjs",
@@ -22,6 +27,7 @@
     "xatlas-wasm": "0.2.0"
   },
   "devDependencies": {
-    "playwright": "1.56.1"
+    "playwright": "1.56.1",
+    "wrangler": "4.157.0"
   }
 }

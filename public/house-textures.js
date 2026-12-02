@@ -18,7 +18,7 @@ export function createHouseTextures(C,viewer,shaderFactory,warmup,excludeHouse) 
       if(disposed||entry.dead||count>=16)return;
       count++;let owned;
       try {
-        const url=`/api/house-textures/${item.id}?slot=rendered`;
+        const url=`/api/house-textures/${item.id}?slot=draft`;
         entry.textureAbort||=new AbortController();
         const response=await fetch(url,{signal:AbortSignal.any([abort.signal,entry.textureAbort.signal])});
         if(!response.ok)throw Error('Texture record unavailable');

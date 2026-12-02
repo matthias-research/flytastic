@@ -5,7 +5,7 @@ export function demoTriangles(C=window.Cesium) {
 }
 export async function extractBuilding(source,buffer,signal) {
   if(source.tile.url.endsWith('/demo.b3dm'))return {source,triangles:demoTriangles()};
-  const worker=new Worker('/near-detail-worker.js',{type:'module'});let timer;
+  const worker=new Worker('/near-detail-worker.js',{type:'module',credentials:'same-origin'});let timer;
   const cancel=()=>worker.terminate();signal?.addEventListener('abort',cancel,{once:true});
   try {
     return await new Promise((resolve,reject)=>{

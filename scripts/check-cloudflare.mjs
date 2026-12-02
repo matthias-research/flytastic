@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import {createTestHarness} from 'wrangler';
+import {chromium} from 'playwright';
+import {prepareHouse} from '../public/house-geometry.js';
+import {compactHouse} from '../public/house-layout.js';
+import {sourceKey} from '../public/house-source.js';
+
+const ownerKey='cloudflare-test-owner-key';
+const harness=createTestHarness({workers:[{configPath:'wrangler.jsonc',secrets:{OWNER_KEY:ownerKey,SESSION_SECRET:'cloudflare-test-session-secret'}}]});
+let browser;
+try {
+  const {url}=await harness.listen();
+  const worker=harness.getWorker('flytastic'),env=await worker.getEnv();
+  const home=await harness.fetch(new URL('/',url));assert.equal(home.status,200);assert.match(await home.text(),/Flytastic/);
+  let guest='',owner='';
+  const send=async(route='',data,{asOwner=false,headers={}}={})=>{
+    const response=await harness.fetch(new URL('/api/house-textures'+route,url),{
+      ...(data===undefined?{}:{method:'POST',body:JSON.stringify(data)}),
+      headers:{...(data===undefined?{}:{'content-type':'application/json'}),Cookie:[guest,asOwner?owner:''].filter(Boolean).join('; '),...headers},
+    });
+    const result={status:response.status,body:await response.json(),cookie:response.headers.get('set-cookie')};
+    if(result.cookie){if(result.cookie.startsWith('__Host-flytastic_guest='))guest=result.cookie.split(';')[0];else owner=result.cookie.split(';')[0];}
+    return result;
+  };
+  const models=await(await harness.fetch(new URL('/api/models',url))).json();assert.ok(models.every(model=>model.available));
+  const session=await send('/session');assert.equal(session.status,200);assert.equal(session.body.preparation,'browser');assert.match(session.cookie,/HttpOnly; Secure; SameSite=Lax/);
+  const source={tile:{url:'https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/v1/20260520/demo.b3dm',frame:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],upAxis:'Z'},part:0,feature:1};
+  const triangles=[{points:[[0,0,0],[3,0,0],[0,4,0]],color:[.6,.6,.6]}],house=compactHouse(prepareHouse(triangles));
+  const id=createHash('sha256').update(sourceKey(source)).digest('hex');
+  assert.equal((await send('/prepare',{source})).body.requiresPreparation,true);
+  assert.equal((await send('/prepare',{source,triangles,house})).status,200);
+  const jpeg=marker=>Buffer.from([255,216,255,192,0,17,8,16,0,16,0,3,1,17,0,2,17,0,3,17,0,255,217,marker]);
+  const save=(baseRevision,marker,options)=>send(`/${id}/save`,{source,house,face:'f0',baseRevision,atlas:'data:image/jpeg;base64,'+jpeg(marker).toString('base64')},options);
+  let saved=await save(0,1);assert.equal(saved.status,200,JSON.stringify(saved.body));
+  assert.equal((await send(`/${id}/publish`,{revision:1,baseRevision:1})).status,403);
+  assert.equal((await send('/owner/login',{key:'wrong'})).status,401);
+  assert.equal((await send('/owner/login',{key:ownerKey})).status,200);
+  assert.equal((await send('/session',undefined,{asOwner:true})).body.user.role,'owner');
+  const savedGuest=guest;guest='';
+  assert.equal((await send(`/${id}/publish`,{revision:1,baseRevision:1},{asOwner:true})).status,200);
+  guest=savedGuest;
+  const approved=saved.body.atlas;
+  saved=await save(1,2);assert.equal(saved.status,200);assert.equal(saved.body.pendingReview,true);
+  assert.equal((await save(1,3)).status,409);
+  assert.equal((await save(2,3,{headers:{Origin:'https://attacker.example'}})).status,403);
+  assert.equal((await send(`/${id}/discard`,{revision:2,baseRevision:2},{asOwner:true})).body.atlas,approved);
+  await worker.evictDurableObject('TEXTURES',{name:'main'});
+  assert.equal((await send(`/${id}`)).body.atlas,approved,'Textures survive Durable Object eviction');
+  assert.equal((await send('/session',undefined,{asOwner:true})).body.user.role,'owner','Owner sessions survive eviction');
+  assert.equal((await harness.fetch(new URL(approved,url))).status,200);
+  const images=await env.DATA.list({prefix:'textures/assets/'});assert.equal(images.objects.length,1,'Only the approved fallback remains after discard');
+  console.log('Cloudflare workflow passed: guest sessions, layout validation, R2 saves, approval/discard, conflict checks, CSRF rejection, and persistence after eviction.');
+
+  const catalog=JSON.parse(await readFile('.cloudflare/catalog.json','utf8')),pack=catalog.find(p=>p.id==='I');
+  await env.DATA.put('original/'+pack.name+'/0',await readFile('models/original/GEODAT/'+pack.name));
+  const [x,y]=pack.tiles[0],tile=await harness.fetch(new URL(`/api/tile/I/${x}/${y}`,url));
+  assert.equal(tile.status,200);const bytes=new Uint8Array(await tile.arrayBuffer());assert.deepEqual([...bytes.slice(0,2)],[255,216]);
+  console.log('Original landscape archive range reading passed.');
+
+  browser=await chromium.launch({channel:process.env.FLYTASTIC_TEST_BROWSER||'msedge',headless:true});
+  const context=await browser.newContext({viewport:{width:1280,height:900}}),page=await context.newPage(),errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(new URL('/house-editor.html?demo=1',url).href);
+  try{await page.waitForFunction(()=>window.houseWorkshop?.state.views.modelReady,null,{timeout:60000});}
+  catch(error){console.error('Editor status:',await page.locator('#status').textContent(),'Browser errors:',errors);throw error;}
+  assert.equal(await page.locator('#faces option').count(),6);
+  assert.equal(await page.evaluate(()=>window.houseWorkshop.state.house.version),3);
+  assert.ok((await page.evaluate(()=>window.houseWorkshop.state.house.optimization.coverage))>.3);
+  assert.deepEqual(errors,[]);
+  console.log('Hosted editor browser check passed: browser worker prepared a high-quality six-face layout and rendered its preview.');
+}finally{await browser?.close();await harness.close();}

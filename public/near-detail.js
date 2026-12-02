@@ -65,7 +65,7 @@ const leaves=content=>content.innerContents?.length?content.innerContents.flatMa
 
 // This adapter owns every request, worker, primitive, callback and Blob it adds.
 // It never changes Cesium prototypes or the global request scheduler.
-export function createNearDetail(C,viewer,{workerFactory=()=>new Worker(new URL('./near-detail-worker.js',import.meta.url),{type:'module'}),warmupFactory=createDetailShaderWarmup,terrain,excludeHouse}={}) {
+export function createNearDetail(C,viewer,{workerFactory=()=>new Worker(new URL('./near-detail-worker.js',import.meta.url),{type:'module',credentials:'same-origin'}),warmupFactory=createDetailShaderWarmup,terrain,excludeHouse}={}) {
   const entries=new Map(),failed=new Map();
   const appearance={lights:1,ambient:1,walls:'#a6a194'};
   const warmup=warmupFactory(C,viewer);

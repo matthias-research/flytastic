@@ -1,6 +1,7 @@
 import {DETAIL,completeTileCoverage,regionDistance,regionInView,regionsOverlap,identity,multiply} from './near-detail-policy.js';
 import {treeSamples,buildingSamples,absoluteTreeModels,resolveBuildingSource} from './near-detail-models.js';
 import {PHOTO_URL,PHOTO_LEVEL,photoPixel,canopyColor,treePhotoColor} from './tree-photo-colors.js';
+import {loadVendorModule} from './vendor-modules.js';
 
 const SOURCES={
   houses:'https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/v1/20260520/tileset.json',
@@ -54,9 +55,9 @@ async function discover(longitude,latitude,planes,signal,regions) {
 }
 async function draco() {
   return dracoReady ||= (async()=>{
-    const {default:create}=await import('/vendor/draco/decoder.js');
+    const {default:create}=await loadVendorModule('/vendor/draco/decoder.js');
     return create({wasmBinary:await response('/vendor/draco/decoder.wasm',undefined,1024*1024)});
-  })();
+  })().catch(error=>{dracoReady=undefined;throw error;});
 }
 async function photo(x,y,signal) {
   const key=`${x}/${y}`;

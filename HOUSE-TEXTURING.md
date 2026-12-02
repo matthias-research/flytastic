@@ -12,62 +12,84 @@ demand when a house is edited; the application does not allocate atlases for
 every untouched building in advance.
 
 The local implementation covers selection, complete-building extraction, UV
-packing, perspective editing, 4K saves, provisional display, owner review, and
-replacement rendering. It remains a local prototype; nationwide spatial indexing,
-Cloudflare Workers/R2 deployment, image resolution streaming, and broad mobile
-performance testing are follow-up work.
+packing, perspective editing, 4K saves, public draft display, owner review/discard, and
+replacement rendering. The permanent Workers/R2 deployment supports the same
+workflow with browser preparation and persistent cloud storage. Nationwide
+spatial indexing, image resolution streaming, and broad mobile performance
+testing are follow-up work.
 
 ## Two texture slots and approval
 
-Each house has exactly two logical texture slots:
+Each house retains exactly two logical texture slots:
 
 | Slot | Purpose |
 | --- | --- |
-| Draft | The shared working texture, updated by every successful face save. |
-| Rendered | The texture loaded by Flytastic; provisional until the first owner approval. |
+| Draft | Shared working texture, updated by every successful save and displayed publicly. |
+| Rendered / approved | Last owner-approved texture, retained as a fallback. Before first approval it follows the draft provisionally. |
 
-An independent `finalized` flag distinguishes having pixels to display from having
-an approved texture.
+Every contribution is visible immediately, including changes to an already
+approved house. The public landscape loads the draft slot. Approval does not
+control visibility; it establishes a trusted fallback.
 
-1. The first save creates a draft and copies it to the rendered slot. The house
-   is provisional and awaits owner review.
-2. While `finalized` is false, every save updates both slots. Contributions appear
-   immediately, but this never counts as approval.
-3. **Finalize draft** copies the reviewed draft to the rendered slot and sets
+1. The first save creates both slots, marked provisional.
+2. Until first approval, saves update both slots.
+3. Owner approval copies the reviewed draft to the approved slot and sets
    `finalized` to true.
-4. Later saves update only the draft. The finalized rendered texture is protected.
-5. A later owner approval overwrites the rendered slot with the latest draft.
+4. Later saves change only the publicly visible draft; the approved slot remains.
+5. Discarding changes to an approved house restores the approved texture as the
+   shared draft. Discarding a never-approved house removes its custom texture,
+   restoring the source building appearance.
 
-Pending review means either no approval exists or the draft revision differs from
-the rendered revision. The owner sees a review queue, draft/provisional badges,
-and separate views of the two retained slots. Approval requires the exact draft
-revision the owner reviewed; an intervening contribution produces a conflict and
-requires reloading. No third texture or rollback history is retained.
+The owner review queue lists never-approved houses and houses whose draft differs
+from the approved revision. **Entwurf** and **Freigegeben** let the owner inspect
+both retained textures in the landscape. **Freigeben** and **Änderungen verwerfen**
+require the exact reviewed revision and concurrency token. Intervening edits
+produce a conflict. Discard advances the concurrency token, including a compact
+revision tombstone for removed houses, so old editors cannot resurrect rejected
+changes. No third texture or rollback history is retained.
 
 ## Contribution experience
 
-1. Enable nearby houses in Flytastic, select **Texture a house…**, and click a
-   visible building. The editor opens on that viewing side and selects the face.
-2. The left column shows an isolated house and the same house in its surroundings.
-   Linked cameras, a resizable divider, bearing indicators, independent camera
-   mode, and **Match views** preserve orientation around symmetric buildings.
-3. The selected face has a bold yellow outline with a dark border. Hidden edges
-   are dashed in the isolated view. Legacy duplicate geometry receives recovered
-   display boundaries without changing its saved UV layout.
-4. Choose or drop a JPEG, PNG, or WebP photograph. Four handles define a planar
-   projective transformation, as in a phone document scanner. The full face
-   outline, including concavities and holes, follows the transformation.
-5. Pan/zoom the image, adjust handles numerically or by dragging, and switch faces
-   freely. The photo stays loaded and working alignment is remembered per face
-   for that photo. There are no unsaved-change confirmation dialogs.
-6. **Save draft** bakes only the current face into the existing atlas. Other
-   staged alignments are not saved. The house views update only after a successful
-   save; earlier textured faces remain in the base atlas.
-7. Reopening the editor loads the saved draft texture and source geometry, but
-   no photograph or alignment. To change a face, load a photograph again.
+The main viewer uses compact floating controls: search and location at top left,
+**Ansicht** below, altitude above sea level and speed at top right, and flight
+controls at bottom right. Ansicht contains version, scenery, labels, winter,
+flight settings, and the owner's **Texturen prüfen** link. Nearby detail is enabled
+by default for Swisstopo and can be disabled. Address matching is deferred.
 
-The **← Flytastic** link restores the lower landscape view's current camera,
-including when the isolated view has been moved independently.
+1. Tap a visible house to highlight it and open its building card. Choose
+   **Texturieren**. Flight pauses and the editor opens in the same tab; closing
+   returns to the previous landscape position and display settings.
+2. One landscape view orbits the selected house. Tap a face to select it. Its
+   boundary is outlined in yellow. There is no separate isolated-house viewer.
+3. Landscape and photo occupy the left and right panes in landscape orientation,
+   or top and bottom in portrait. Drag their divider to resize.
+4. **Kamera** requests a new photo using the outward-facing camera;
+   **Datei** chooses an existing JPEG, PNG, or WebP. Capture behavior depends on
+   the phone browser. Original files above 30 MiB are rejected; large photos are
+   reduced in the browser to a maximum 4096-pixel edge. HEIC conversion is not
+   implemented; browser-provided JPEG conversions are accepted.
+5. The existing four handles define the planar perspective transformation. The
+   full face outline, including concavities and holes, follows it. Drag the photo
+   to pan, pinch or use the mouse wheel to zoom. Working alignment is remembered
+   per face for the current photo. The house updates live while a handle is being dragged. A face-specific GPU
+   preview applies the same perspective transform without rebuilding the model,
+   baking 4K JPEGs, or uploading on pointer moves. No unsaved-change confirmation
+   dialogs appear.
+6. **Speichern** bakes only the current face into the shared 4K draft, then
+   returns to the map. Other saved faces remain unchanged; staged alignments on
+   other faces are not committed. Failed saves leave the editor open.
+7. **Verwerfen** discards the local preview and returns without writing anything.
+   The opening texture is retained as the baseline; dragging never changes the
+   persisted draft or approved texture, so cancel does not need a rollback upload
+   and cannot overwrite another contributor's newer work. Escape also discards.
+8. Original photographs and working handles are not persisted. Reopening loads
+   the saved draft geometry and texture. Other public landscape sessions load the
+   newest draft when their detail session loads; there is no cross-visitor push.
+
+Owner controls are separate from the four-button contribution interface.
+`/house-editor.html?review=1` opens owner sign-in and the queue. Selecting an entry
+opens that house for comparison and moderation; authenticated owners can tap the
+selected-face badge to reopen the review controls after viewing a texture.
 
 ## Geometry, UV layout, and identity
 
@@ -83,9 +105,11 @@ texture. Its 528 source triangles include 264 duplicates.
 The preparation worker removes duplicate triangles, recovers connected planar
 faces, estimates exterior visibility, and gives exposed walls more texture density
 than hidden undersides. xatlas packs the polygon shapes with rotations and
-bounded optimization trials. Packing uses a 1024² working grid; the frozen layout
-is scaled to 4096², including its padding. A twelve-second packing budget and
-45-second preparation timeout bound the work. At most two houses prepare at once;
+bounded heuristic trials, with brute-force placement disabled. Packing uses a
+1024² working grid; the frozen layout is scaled to 4096², including its padding.
+The search stops after its fixed trial count, with twelve seconds as a safety
+ceiling rather than a target runtime. Existing cached/saved layouts remain frozen.
+A 45-second preparation timeout bounds the work. At most two houses prepare at once;
 concurrent preparation of the same house is deduplicated.
 
 Wall/photo coordinates follow geographic up. Roofs use uphill or north as an
@@ -239,16 +263,24 @@ visitor to the app, so this Access policy must be configured explicitly.
 [Cloudflare Access policies](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/)
 
 Deployment preserves the existing two-slot rules: guest saves update the draft,
-unapproved houses also update their provisional rendered slot, and finalized
-rendered textures change only after owner approval. There is no special `root`
+all public views load the latest draft; unapproved houses also update their
+provisional rendered slot, and approved fallback textures change only after
+owner approval. Owner discard restores that fallback or removes unapproved
+custom textures. There is no special `root`
 account and no contributor account-creation step.
 
-Status: the local app currently accepts contributor saves without a guest
-identity and authenticates owner actions with the owner key. Guest sessions,
-per-visitor rate limits, Turnstile, Cloudflare Access, the Worker API/storage port,
-and the nationwide geographic index are agreed deployment work, not implemented
-features. R2 storage can grow with coverage; its capacity is separate from the
-Workers/static-asset deployment.
+Deployment status (1 December 2026): the app is deployed at
+`https://flytastic.matthi3010.workers.dev` in the Jellyfish Cloudflare account.
+The Worker API uses R2 for baked atlases and SQLite-backed Durable Object storage
+for texture records and frozen layouts. It retains the two-slot approval and
+discard semantics and adds signed guest sessions plus session/IP request limits.
+Preparation runs in a browser worker using the same xatlas optimizer. The three
+existing saved houses were migrated together with their approval fallback.
+The first deployment retains owner-key sign-in because Cloudflare Access is not
+enabled in the account. Access email sign-in, Turnstile, and a partitioned
+nationwide geographic index remain follow-up work. Local Node hosting remains
+available with its existing disk storage and Node preparation workers. See
+README.md for deployment, provisioning, and verification commands.
 
 ## Milestones
 
@@ -257,18 +289,54 @@ Workers/static-asset deployment.
 2. **UV generation and rendering:** freeze a compact polygon layout and render a
    replacement building. Implemented with xatlas and source geometry reloading.
 3. **Perspective editor:** face outlines, image navigation, drag/drop, four-point
-   mapping, and save-only texture updates. Implemented.
+   mapping, and live texture previews with explicit saves. Implemented.
 4. **Durable texture workflow:** 4K texture-only saves, provisional rendering,
-   protected finalization, two slots, and restart persistence. Implemented locally.
+   public drafts, protected approval fallback, revision-checked discard, two slots, and restart persistence. Implemented locally.
 5. **Validation and performance:** unit and Chrome pipeline tests exercise these
    paths. Broader building/mobile surveys, texture streaming, and GPU compression
    remain to be measured and developed.
-6. **Community deployment:** account-free contribution and hosting-owner review
-   are implemented locally. Next implement the agreed automatic guest sessions,
-   Worker API/R2 storage, owner-email Access policy, and contribution limits/bot
-   checks. Port or offload preparation jobs, add geographic indexing at national
-   scale, and measure real storage and delivery costs before broad rollout.
+6. **Community deployment:** Worker API/R2 storage, durable metadata, automatic
+   guest sessions, request limits, and browser preparation are deployed. Owner
+   review retains key-based sign-in for the first deployment. Add owner-email
+   Access, bot challenges where appropriate, and geographic indexing at national
+   scale; measure costs and performance before broad rollout.
 
-Run `npm run test:house-textures` for the offline demo pipeline. Set `LIVE_HOUSES=1`
-to add live source extraction, return-camera checks, complete Ritterhaus grouping,
-and landscape replacement rendering. Test stores are isolated from user edits.
+Run `npm run test:house-textures` for the offline demo pipeline. The browser pipeline checks phone layouts, perspective saves, owner comparison,
+and stale discard conflicts using an offline demo house. Test stores are isolated
+from user edits. Real-device camera capture and broad live-building/mobile GPU
+surveys remain manual validation work.
+
+
+`node scripts/check-mobile-houses.mjs` additionally checks a live swisstopo house:
+tap selection, the building card and outline, one landscape editor with nearby
+houses, portrait layout, and the exact return camera. It uses a separate texture
+store and requires live swisstopo access. Viewer regression checks default to Edge;
+set `FLYTASTIC_TEST_BROWSER=chrome` to run them with installed Chrome instead.
+
+
+## Temporary phone preview
+
+A protected Cloudflare Quick Tunnel can expose the local server over HTTPS while
+keeping the app and texture files on this PC. Install the official portable
+`cloudflared-windows-amd64.exe` as `.local/tools/cloudflared.exe`, then run:
+
+```powershell
+./scripts/start-phone-preview.ps1 -AllowedEmail your-email@example.com
+```
+
+The launcher requires a free port (3000 by default), starts hidden tunnel/server
+processes, and prints the temporary URL. Cloudflare restricts access to the
+specified email through a one-time PIN. The launcher sets
+`FLYTASTIC_PUBLIC_ORIGIN` to that exact HTTPS origin so photo saves and owner
+sessions work through the tunnel; forwarded proxy headers are not trusted as an
+origin allowlist. Local HTTP access remains available.
+
+The PC must stay awake with its network connected. Logs and process information
+are saved under `.local/`. Close the temporary preview with:
+
+```powershell
+./scripts/stop-phone-preview.ps1
+```
+
+This uses the existing local texture storage and is separate from the permanent
+Workers/R2 deployment. The URL changes whenever a new tunnel starts.

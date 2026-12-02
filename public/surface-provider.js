@@ -1,7 +1,7 @@
 // Adapt the streamed surface rasters to Cesium's public TerrainProvider API.
 // Coarse terrain stays native; nearby tiles become worker-built heightmaps.
 export function createSurfaceProvider(C,base) {
-  const worker=new Worker('/surface-worker.js',{type:'module'}),pending=new Map(),cache=new Map();let nextId=0,disposed=false;
+  const worker=new Worker('/surface-worker.js',{type:'module',credentials:'same-origin'}),pending=new Map(),cache=new Map();let nextId=0,disposed=false;
   // Cesium transfers height buffers to its mesh worker. Keep our own copy.
   const terrain=(heights,level)=>new C.HeightmapTerrainData({buffer:heights.slice(),width:65,height:65,childTileMask:level<16?15:0});
   const stats={tiles:0,covered:0,raised:0,sourceTiles:0,maxRise:0};

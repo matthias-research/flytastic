@@ -189,34 +189,36 @@ export function pickFace(house,origin,direction) {
   }return selected;
 }
 
-export function houseGltf(house,image) {
-  const positions=[],uv=[],normals=[],min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
-  for(const face of house.faces)face.members.forEach((index,i)=>{
+export function houseGltf(house,image,{previewFaceIds=false}={}) {
+  const positions=[],uv=[],normals=[],faceIds=[],min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
+  for(const [faceIndex,face] of house.faces.entries())face.members.forEach((index,i)=>{
     const points=house.mesh[index].points,n=unit(cross(sub(points[1],points[0]),sub(points[2],points[0])));
     points.forEach((p,j)=>{
-      positions.push(...p);normals.push(...n);p.forEach((v,k)=>{min[k]=Math.min(min[k],v);max[k]=Math.max(max[k],v);});
+      positions.push(...p);normals.push(...n);if(previewFaceIds)faceIds.push(faceIndex);p.forEach((v,k)=>{min[k]=Math.min(min[k],v);max[k]=Math.max(max[k],v);});
       const q=faceToAtlas(face,face.points[i][j]);uv.push(q[0]/house.size,q[1]/house.size);
     });
   });
-  const arrays=[new Float32Array(positions),new Float32Array(uv),new Float32Array(normals)],length=arrays.reduce((n,a)=>n+a.byteLength,0),bytes=new Uint8Array(length);
+  const arrays=[new Float32Array(positions),new Float32Array(uv),new Float32Array(normals),...(previewFaceIds?[new Float32Array(faceIds)]:[])],length=arrays.reduce((n,a)=>n+a.byteLength,0),bytes=new Uint8Array(length);
   let at=0;const views=arrays.map(a=>{bytes.set(new Uint8Array(a.buffer),at);const view={buffer:0,byteOffset:at,byteLength:a.byteLength};at+=a.byteLength;return view;});
   let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
   return {asset:{version:'2.0'},extensionsUsed:['KHR_materials_unlit'],scene:0,scenes:[{nodes:[0]}],nodes:[{mesh:0}],
     buffers:[{byteLength:length,uri:`data:application/octet-stream;base64,${btoa(binary)}`}],bufferViews:views,
     accessors:[{bufferView:0,componentType:5126,count:positions.length/3,type:'VEC3',min,max},
-      {bufferView:1,componentType:5126,count:uv.length/2,type:'VEC2'},{bufferView:2,componentType:5126,count:normals.length/3,type:'VEC3'}],
+      {bufferView:1,componentType:5126,count:uv.length/2,type:'VEC2'},{bufferView:2,componentType:5126,count:normals.length/3,type:'VEC3'},
+      ...(previewFaceIds?[{bufferView:3,componentType:5126,count:faceIds.length,type:'SCALAR'}]:[])],
     images:[{uri:image}],samplers:[{magFilter:9729,minFilter:9987,wrapS:33071,wrapT:33071}],textures:[{source:0,sampler:0}],
     materials:[{extensions:{KHR_materials_unlit:{}},doubleSided:true,pbrMetallicRoughness:{baseColorTexture:{index:0},metallicFactor:0,roughnessFactor:1}}],
-    meshes:[{primitives:[{attributes:{POSITION:0,TEXCOORD_0:1,NORMAL:2},material:0}]}]};
+    meshes:[{primitives:[{attributes:{POSITION:0,TEXCOORD_0:1,NORMAL:2,...(previewFaceIds?{_PREVIEW_FACE:3}:{})},material:0}]}]};
 }
 
 export async function loadHouseModel(C,viewer,house,image,options={}) {
+  const {previewFaceIds=false,...modelOptions}=options;
   // A Blob model has no HTTP base directory; resolve atlas URLs before handing it to Cesium.
   const resolvedImage=new URL(image,location.href).href;
-  const url=URL.createObjectURL(new Blob([JSON.stringify(houseGltf(house,resolvedImage))],{type:'model/gltf+json'}));
+  const url=URL.createObjectURL(new Blob([JSON.stringify(houseGltf(house,resolvedImage,{previewFaceIds}))],{type:'model/gltf+json'}));
   try {
     const model=await C.Model.fromGltfAsync({url,modelMatrix:C.Matrix4.fromTranslation(new C.Cartesian3(...house.origin)),upAxis:C.Axis.Z,forwardAxis:C.Axis.X,
-      incrementallyLoadTextures:false,shadows:C.ShadowMode.DISABLED,environmentMapOptions:{enabled:false},...options});
+      incrementallyLoadTextures:false,shadows:C.ShadowMode.DISABLED,environmentMapOptions:{enabled:false},...modelOptions});
     // These models are unlit; avoid preparing unused reflection/BRDF resources.
     model.imageBasedLighting.update=()=>{};
     viewer.scene.primitives.add(model);return model;

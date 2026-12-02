@@ -1,9 +1,11 @@
 <!doctype html>
-<html lang="en">
+<html lang="de">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>Flytastic — Swiss terrain explorer</title>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/mobile-fullscreen.css">
+  <script type="module" src="/mobile-fullscreen.js"></script>
 </head>
 <body>
   <div id="viewport" tabindex="0" aria-label="3D terrain. Drag to pan, scroll to zoom, right drag or Control drag to orbit. Use W A S D to fly."><canvas id="scene"></canvas><div id="cesium-scene" hidden></div></div>
@@ -11,7 +13,7 @@
   <section class="place-search" aria-label="Find a place">
     <div class="search-field">
       <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
-      <input id="place-search" type="text" role="combobox" aria-label="Search Switzerland" aria-autocomplete="list" aria-expanded="false" aria-controls="place-results" placeholder="Where in Switzerland?" autocomplete="off" spellcheck="false" maxlength="160" disabled>
+      <input id="place-search" type="text" role="combobox" aria-label="Search Switzerland" aria-autocomplete="list" aria-expanded="false" aria-controls="place-results" placeholder="Ort suchen …" autocomplete="off" spellcheck="false" maxlength="160" disabled>
       <button id="search-clear" type="button" aria-label="Clear search" hidden>&times;</button>
     </div>
     <div id="search-panel" class="search-panel" hidden>
@@ -21,21 +23,20 @@
     </div>
     <span id="search-announcement" class="sr-only" role="status" aria-live="polite"></span>
   </section>
-  <aside>
+  <button id="locate" aria-label="Mein Standort" title="Mein Standort"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 1v5m0 12v5M1 12h5m12 0h5"/></svg></button>
+  <button id="view-menu" aria-expanded="false" aria-controls="view-options">Ansicht <span aria-hidden="true">⌄</span></button>
+  <aside id="view-options" hidden>
     <p class="eyebrow">TAKE A DIFFERENT PERSPECTIVE</p>
     <h1>The Alps.<br>From above.</h1>
     <p class="intro" id="model-description">Explore the Flytastic landscape,<br>one mountain at a time.</p>
-    <label for="model">VERSION</label>
-    <select id="model"><option value="original">Original Flytastic</option><option value="swisstopo">Swisstopo · Cesium</option></select>
+    <label for="model">Version</label>
+    <select id="model"><option value="original">Original Flytastic</option><option value="swisstopo" selected>Swisstopo</option></select>
     <p id="model-credit" class="model-credit"></p>
     <div id="swisstopo-settings" hidden>
-      <label class="checkbox-label"><input id="flattened" type="checkbox" checked disabled> Flattened</label>
-      <p class="model-credit">Uncheck to include roof and tree-canopy heights.</p>
-      <label class="checkbox-label"><input id="near-detail" type="checkbox" disabled> Nearby houses &amp; trees</label>
-      <p class="model-credit">Photo-matched detail close to the ground.</p>
-      <button id="edit-house" type="button" disabled>Texture a house…</button>
-      <p id="edit-house-status" class="model-credit"></p>
-      <a href="/house-editor.html?demo=1" target="_blank" rel="noopener" class="model-credit">Try the texture workshop with a demo house ↗</a>
+      <label class="checkbox-label"><input id="flattened" type="checkbox" checked disabled> Gelände ohne Dächer</label>
+      <p class="model-credit">Ausgeschaltet: Oberfläche mit Dächern und Baumkronen.</p>
+      <label class="checkbox-label"><input id="near-detail" type="checkbox" disabled> Häuser und Bäume</label>
+      <p class="model-credit">Gebäude und Bäume in Bodennähe anzeigen.</p>
       <label id="detail-surface-label" class="checkbox-label" hidden><input id="detail-surface" type="checkbox" disabled> Raised terrain with complete detail tiles</label>
       <p id="detail-surface-note" class="model-credit" hidden>Closest tiles use ground terrain with all their houses and trees. Coarser tiles retain roofs and canopies.</p>
       <p id="near-detail-status" class="model-credit" role="status"></p>
@@ -49,21 +50,24 @@
         <button id="house-appearance-reset" type="button" disabled>Reset house appearance</button>
       </details>
     </div>
-    <label class="checkbox-label"><input id="village-names" type="checkbox" checked disabled> Village names</label>
-    <label class="checkbox-label"><input id="mountain-peaks" type="checkbox" checked disabled> Mountain peaks</label>
+    <label class="checkbox-label"><input id="village-names" type="checkbox" checked disabled> Ortschaften</label>
+    <label class="checkbox-label"><input id="mountain-peaks" type="checkbox" checked disabled> Berge</label>
     <p id="overlay-status" class="model-credit" role="status"></p>
     <label class="checkbox-label"><input id="winter" type="checkbox" disabled> Winter</label>
     <div id="snow-settings" hidden>
       <div class="speed-label"><label for="snow-line">SNOW LINE</label><span id="snow-line-value">1600 m</span></div>
       <input id="snow-line" type="range" min="0" max="3500" step="50" value="1600" aria-label="Snow line in metres above sea level" disabled>
     </div>
-    <label for="destination">DEPARTURE</label>
+    <label for="destination">Startpunkt</label>
     <select id="destination"><option value="interlaken">Bernese Oberland</option><option value="zermatt">Zermatt & the Matterhorn</option><option value="lucerne">Lake Lucerne</option></select>
     <button id="fly" class="primary" disabled>Loading terrain…</button>
-    <div class="speed-label"><label for="speed">SPEED LIMIT</label><span id="speed-value">5000 km/h</span></div>
+    <div class="speed-label"><label for="speed">Maximale Geschwindigkeit</label><span id="speed-value">5000 km/h</span></div>
     <input id="speed" type="range" min="60" max="5000" step="10" value="5000">
     <div class="controls"><p><kbd>Space</kbd><span>Cruise on / off</span></p><p><kbd>Drag</kbd><span>Pan · scroll to zoom</span></p><p><kbd>Ctrl + drag</kbd><span>Orbit · Esc pauses flight</span></p></div>
+    <button id="reset-menu">Ansicht zurücksetzen</button><a class="owner-link" href="/house-editor.html?review=1">Texturen prüfen</a>
   </aside>
+  <section id="house-card" hidden aria-label="Ausgewähltes Haus"><button id="house-dismiss" aria-label="Auswahl schliessen">×</button><strong>Ausgewähltes Haus</strong><p id="house-identity"></p><button id="house-texture" class="primary">Texturieren</button></section>
+  <section class="telemetry" aria-label="Fluginformation"><span><strong id="mobile-height">—</strong><small>m ü. M.</small></span><span><strong id="mobile-speed">0</strong><small>km/h</small></span></section>
   <section class="flight-controls" aria-label="Flight controls">
     <div class="flight-panel-heading"><span>FLIGHT CONTROL</span><span id="flight-pitch-value">−2° pitch</span><span id="flight-speed">0 km/h</span></div>
     <div class="flight-joysticks">

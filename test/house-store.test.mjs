@@ -12,11 +12,11 @@ const source={tile:{url:'https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3
 const id=createHash('sha256').update(sourceKey(source)).digest('hex');
 const triangles=[{points:[[0,0,0],[3,0,0],[0,4,0]],color:[.6,.6,.6]}],house=compactHouse(prepareHouse(triangles));
 const jpeg=(size=4096,marker=1)=>Buffer.from([255,216,255,192,0,17,8,size>>8,size&255,size>>8,size&255,3,1,17,0,2,17,0,3,17,0,255,217,marker]);
-async function setup(t,directory) {
+async function setup(t,directory,options={}) {
   await mkdir('.local',{recursive:true});directory||=await mkdtemp(path.resolve('.local/house-store-test-'));
-  const handler=createHouseStore(directory,{ownerKey:'test-owner-key'}),server=http.createServer((req,res)=>handler(req,res,new URL(req.url,'http://localhost')));
+  const handler=createHouseStore(directory,{ownerKey:'test-owner-key',...options}),server=http.createServer((req,res)=>handler(req,res,new URL(req.url,'http://localhost')));
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));
-  let cookie='';const send=async(route='',data,owner=false)=>{const r=await fetch(`http://127.0.0.1:${server.address().port}/api/house-textures${route}`,data===undefined?{headers:owner?{Cookie:cookie}:{}}:{method:'POST',headers:{'Content-Type':'application/json',...(owner?{Cookie:cookie}:{})},body:JSON.stringify(data)});const body=await r.json();if(r.headers.get('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];return {status:r.status,body};};
+  let cookie='';const send=async(route='',data,owner=false,headers={})=>{const r=await fetch(`http://127.0.0.1:${server.address().port}/api/house-textures${route}`,data===undefined?{headers:{...(owner?{Cookie:cookie}:{}),...headers}}:{method:'POST',headers:{'Content-Type':'application/json',...(owner?{Cookie:cookie}:{}),...headers},body:JSON.stringify(data)});const body=await r.json();if(r.headers.get('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];return {status:r.status,body,setCookie:r.headers.get('set-cookie')};};
   return {directory,send};
 }
 test('anonymous drafts render provisionally; hosting owner approval protects the rendered slot; only two textures survive',async t=>{
@@ -51,4 +51,63 @@ test('legacy migration keeps visible pixels and frozen UVs, removes photos, geom
   const {send}=await setup(t,directory),r=await send(`/${id}`);assert.equal(r.status,200);assert.equal(r.body.house.size,4096);assert.equal(r.body.revision,3);assert.equal(r.body.finalized,true);assert.equal(r.body.edits.f0.provenance,'Own photo');
   assert.deepEqual((await readdir(path.join(directory,'assets'))).sort(),[names[0],names[2]]);assert.equal((await send(`/${id}?slot=rendered`)).body.revision,1);
   const files=await readdir(directory);assert.equal(files.includes('users.json'),false);assert.equal(files.some(name=>new RegExp(`^${id}-`).test(name)),false);
+});
+
+
+test('public drafts and owner discard preserve approval, reject stale writes, and survive restart',async t=>{
+  const {directory,send}=await setup(t);
+  await send('/session');await writeFile(path.join(directory,`prepared-${id}.json`),JSON.stringify({source,house}));
+  const save=(baseRevision,marker)=>send(`/${id}/save`,{source,house,face:'f0',baseRevision,atlas:`data:image/jpeg;base64,${jpeg(4096,marker).toString('base64')}`});
+  await save(0,1);await send('/owner/login',{key:'test-owner-key'});
+  await send(`/${id}/publish`,{revision:1,baseRevision:1},true);
+  const approved=(await send(`/${id}?slot=rendered`)).body.atlas;
+  await save(1,2);
+  assert.equal((await send()).body[0].revision,2,'Public index follows the newest draft after approval');
+  assert.notEqual((await send(`/${id}?slot=draft`)).body.atlas,approved);
+  assert.equal((await send(`/${id}/discard`,{revision:2,baseRevision:2})).status,403);
+  await save(2,3);
+  assert.equal((await send(`/${id}/discard`,{revision:2,baseRevision:2},true)).status,409);
+  let r=await send(`/${id}/discard`,{revision:3,baseRevision:3},true);
+  assert.equal(r.status,200);assert.equal(r.body.atlas,approved);assert.equal(r.body.pendingReview,false);
+  assert.equal(r.body.latest,4,'Discard advances the concurrency token');
+  assert.equal((await send('/reviews',undefined,true)).body.length,0);
+  assert.equal((await readdir(path.join(directory,'assets'))).length,1);
+  assert.equal((await save(1,4)).status,409,'Pre-discard browser cannot overwrite the restored texture');
+  assert.equal((await save(3,4)).status,409,'Discarded draft cannot be resurrected by a stale save');
+  r=await save(4,4);assert.equal(r.status,200);assert.equal(r.body.revision,5);
+  assert.equal((await send(`/${id}?slot=rendered`)).body.atlas,approved);
+  const restarted=await setup(t,directory);assert.equal((await restarted.send()).body[0].revision,5);
+  assert.equal((await restarted.send(`/${id}`)).body.pendingReview,true);
+});
+
+test('discarding an unapproved house removes public pixels and prevents revision reuse',async t=>{
+  const {directory,send}=await setup(t);await send('/session');
+  const prepare=()=>writeFile(path.join(directory,`prepared-${id}.json`),JSON.stringify({source,house}));
+  const save=baseRevision=>send(`/${id}/save`,{source,house,face:'f0',baseRevision,atlas:`data:image/jpeg;base64,${jpeg().toString('base64')}`});
+  await prepare();await save(0);await send('/owner/login',{key:'test-owner-key'});
+  assert.equal((await send(`/${id}/discard`,{revision:1,baseRevision:1},true)).body.removed,true);
+  assert.deepEqual((await send()).body,[]);assert.equal((await send(`/${id}`)).body,null);
+  assert.equal((await readdir(path.join(directory,'assets'))).length,0);
+  const restarted=await setup(t,directory);assert.deepEqual((await restarted.send()).body,[]);
+  assert.equal((await restarted.send(`/${id}?baseline=1`)).body.latest,2);
+  await prepare();assert.equal((await save(0)).status,409);assert.equal((await save(1)).status,409);
+  const r=await save(2);assert.equal(r.status,200);assert.equal(r.body.revision,3);
+});
+
+
+test('HTTPS tunnel origin is explicit and owner cookies are secure on the public host',async t=>{
+  const {send}=await setup(t,undefined,{publicOrigin:'https://phone-preview.example'});
+  const loginHeaders={Origin:'https://phone-preview.example',Host:'phone-preview.example'};
+  let result=await send('/owner/login',{key:'test-owner-key'},false,loginHeaders);
+  assert.equal(result.status,200);assert.match(result.setCookie,/; Secure/);
+  result=await send('/logout',{},true,loginHeaders);assert.equal(result.status,200);assert.match(result.setCookie,/; Secure/);
+  assert.equal((await send('/owner/login',{key:'test-owner-key'},false,{Origin:'https://untrusted.example'})).status,403);
+  assert.equal((await send('/owner/login',{key:'test-owner-key'},false,{Origin:'null'})).status,403);
+  result=await send('/owner/login',{key:'test-owner-key'});assert.equal(result.status,200);assert.doesNotMatch(result.setCookie,/; Secure/,'Local HTTP owner access remains usable');
+});
+
+test('unconfigured HTTPS origins and spoofed proxy headers do not authorize writes',async t=>{
+  const {send}=await setup(t,undefined,{publicOrigin:undefined});
+  assert.equal((await send('/owner/login',{key:'test-owner-key'},false,{Origin:'https://phone-preview.example','X-Forwarded-Host':'phone-preview.example','X-Forwarded-Proto':'https'})).status,403);
+  assert.throws(()=>createHouseStore('.local/invalid-origin',{publicOrigin:'https://example.com/private'}),/without a path/);
 });

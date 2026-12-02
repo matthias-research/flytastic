@@ -3,7 +3,27 @@
 // global GL methods, terrain commands or global shader-cache hooks are changed.
 export function createDetailShaderWarmup(C,viewer) {
   const gl=viewer.canvas.getContext('webgl2'),extension=gl?.getExtension('KHR_parallel_shader_compile');
-  if(C.VERSION!=='1.146.0'||!extension)throw Error('Near detail needs parallel shader compilation and Cesium 1.146.0');
+  if(C.VERSION!=='1.146.0'||!gl)throw Error('Near detail needs WebGL 2 and the parallel shader adapter for Cesium 1.146.0');
+  if(!extension) {
+    // Some mobile GPUs lack KHR_parallel_shader_compile. Let Cesium compile
+    // normally, retaining admission limits, readiness callbacks and clipping.
+    const pending=new Set();let compiled=0;
+    return {
+      attach(model,entry) {
+        const original=model.update;pending.add(model);entry.gpuPending.add(model);
+        model.update=function(frameState) {
+          const start=frameState.commandList.length;original.call(this,frameState);
+          if(frameState.commandList.length===start)return;
+          if(pending.delete(model)){compiled++;entry.gpuPending.delete(model);if(!entry.gpuPending.size)entry.onGpuReady?.();}
+          if(entry.canDraw?.()===false)frameState.commandList.length=start;
+        };
+        return ()=>{model.update=original;pending.delete(model);entry.gpuPending.delete(model);};
+      },
+      frame(){},
+      get status(){return {mode:'native',pending:pending.size,compiled};},
+      dispose(){pending.clear();},
+    };
+  }
   const states=new Map();let compiled=0;
   function release(state) {
     if(state.raw)gl.deleteProgram(state.raw);
@@ -62,7 +82,7 @@ export function createDetailShaderWarmup(C,viewer) {
         release(state);states.delete(shader);
       }
     },
-    get status(){return {pending:states.size,compiled};},
+    get status(){return {mode:'parallel',pending:states.size,compiled};},
     dispose(){for(const state of states.values())release(state);states.clear();},
   };
 }

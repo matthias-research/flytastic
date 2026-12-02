@@ -16,7 +16,7 @@ try {
   const village=JSON.parse(await readFile('public/overlays/village-flags.json','utf8'));
   const parent=JSON.parse(await readFile('public/overlays/flags.json','utf8'));
   const places=JSON.parse(await readFile('public/overlays/villages.json','utf8')).places;
-  browser=await chromium.launch({channel:'msedge',headless:true});
+  browser=await chromium.launch({channel:process.env.FLYTASTIC_TEST_BROWSER||'chrome',headless:true});
   async function openPage() {
   page=await browser.newPage({viewport:{width:1440,height:1000}});
   page.on('pageerror',e=>errors.push(e.message));
@@ -56,6 +56,24 @@ try {
     await page.unroute('**/overlays/village-flags-*.png');
     await page.close();
   }
+  // A slow phone connection must not discard the village sheet after 15 seconds.
+  phase='slow phone: village artwork';await openPage();
+  const slowPlace=places.find(p=>p.id===30757706),[slowEast,slowNorth]=wgsToSwiss(slowPlace.longitude,slowPlace.latitude);
+  const slowHash=cameraHash({eye:[slowEast/1000,1.3,-(slowNorth/1000-2)],yaw:0,pitch:-.4,roll:0,speed:5000,destination:'interlaken'});
+  await page.route('**/overlays/village-flags-*.png',async route=>{await new Promise(r=>setTimeout(r,16500));await route.continue();});
+  await page.goto(`${base}/?model=swisstopo&detail=0&peaks=0${slowHash}`);
+  await page.waitForFunction(()=>window.flytastic?.labels?.villageFlags==='ready',null,{timeout:60000});
+  const slowRect=village.assets[village.places.find(r=>r[0]===slowPlace.id)[3]].rect;
+  await page.waitForFunction(({name,rect})=>window.__labelImages.some(d=>d.text===name&&JSON.stringify(d.rect)===JSON.stringify(rect)),{name:slowPlace.name,rect:slowRect},{timeout:45000});
+  report.push({model:'swisstopo',place:slowPlace.name,slowPhone:true,ownImage:true});await page.close();
+  phase='phone: village sheet independent of unavailable municipality sheet';await openPage();
+  await page.route('**/overlays/flags-*.png',route=>route.fulfill({status:503,body:'unavailable'}));
+  let villageRequests=0;await page.route('**/overlays/village-flags-*.png',route=>++villageRequests===1?route.fulfill({status:503,body:'retry'}):route.continue());
+  await page.goto(`${base}/?model=swisstopo&detail=0&peaks=0${slowHash}`);
+  await page.waitForFunction(()=>window.flytastic?.labels?.flags==='error'&&window.flytastic?.labels?.villageFlags==='ready',null,{timeout:60000});
+  await page.waitForFunction(({name,rect})=>window.__labelImages.some(d=>d.text===name&&JSON.stringify(d.rect)===JSON.stringify(rect)),{name:slowPlace.name,rect:slowRect},{timeout:45000});
+  assert.equal(villageRequests,2,'Village image retries a temporary failure once');
+  report.push({model:'swisstopo',place:slowPlace.name,baseUnavailable:true,retrySucceeded:true,ownImage:true});await page.close();
   assert.deepEqual(errors,[]);await writeFile('.local/village-flags-report.json',JSON.stringify(report,null,2));
   console.log(JSON.stringify(report,null,2));
 }catch(e){console.error(logs,phase,page?.url());if(page&&!page.isClosed()){console.error(await page.evaluate(()=>window.flytastic).catch(()=>null));await page.screenshot({path:'.local/village-flags-failure.png'}).catch(()=>{});}throw e;}

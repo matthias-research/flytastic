@@ -1,5 +1,6 @@
 import { averageSurface } from './surface-heights.js';
 import { swissToWgs,wgsToSwiss } from './swiss-coordinates.js';
+import { loadVendorModule } from './vendor-modules.js';
 
 const fields=new Map(),catalogs=new Map(),fieldRequests=new Map();
 let decoder;
@@ -48,7 +49,7 @@ async function catalog(bounds,signal) {
 }
 async function readField(record,signal) {
   if(fields.has(record.url)){const field=fields.get(record.url);fields.delete(record.url);fields.set(record.url,field);return field;}
-  if(!decoder)decoder=import('/vendor/geotiff/geotiff.js').then(()=>globalThis.GeoTIFF);
+  if(!decoder)decoder=loadVendorModule('/vendor/geotiff/geotiff.js').then(()=>globalThis.GeoTIFF).catch(error=>{decoder=undefined;throw error;});
   const {fromUrl}=await decoder,tiff=await fromUrl(record.url,{allowFullFile:false,blockSize:65536,cacheSize:16},signal);
   const base=await tiff.getImage(),bounds=base.getBoundingBox();let image=base;
   for(let i=1;i<await tiff.getImageCount();i++) {

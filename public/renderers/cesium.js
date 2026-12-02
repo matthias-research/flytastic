@@ -123,6 +123,16 @@ export function createRenderer({canvas,host,credits}) {
       }).catch(e=>{if(generation===detailGeneration)detailError=e.message;});
     },
     setHouseAppearance(settings) {houseAppearance={...houseAppearance,...settings};detail?.setHouseAppearance(houseAppearance);},
+    highlightHouse(triangles) {
+      viewer.entities.removeById('selected-house');
+      for(const entity of [...viewer.entities.values])if(entity.id.startsWith('selected-house:'))viewer.entities.remove(entity);
+      if(!triangles)return;
+      const edges=new Map(),key=p=>p.map(v=>Math.round(v*100)).join(',');
+      for(const t of triangles){const a=new C.Cartesian3(...t.points[0]),b=new C.Cartesian3(...t.points[1]),c=new C.Cartesian3(...t.points[2]);
+        const n=C.Cartesian3.normalize(C.Cartesian3.cross(C.Cartesian3.subtract(b,a,new C.Cartesian3()),C.Cartesian3.subtract(c,a,new C.Cartesian3()),new C.Cartesian3()),new C.Cartesian3());
+        for(let i=0;i<3;i++){const p=t.points[i],q=t.points[(i+1)%3],k=[key(p),key(q)].sort().join('|');const edge=edges.get(k);if(edge)edge.normals.push(n);else edges.set(k,{p,q,normals:[n]});}}
+      let i=0;for(const edge of edges.values())if(edge.normals.length===1||edge.normals.some(n=>Math.abs(C.Cartesian3.dot(n,edge.normals[0]))<.99))viewer.entities.add({id:`selected-house:${i++}`,polyline:{positions:[edge.p,edge.q].map(p=>new C.Cartesian3(...p)),width:4,material:C.Color.YELLOW,arcType:C.ArcType.NONE}});
+    },
     pickHouse(x,y){return detail?.pickHouse(x,y);},
     editorView(x,y){const array=p=>[p.x,p.y,p.z],ray=viewer.camera.getPickRay(new C.Cartesian2(x,y));return {position:array(viewer.camera.positionWC),direction:array(viewer.camera.directionWC),up:array(viewer.camera.upWC),rayDirection:array(ray.direction)};},
     prepare:(east,north)=>groundSampler.prepare(east,north),

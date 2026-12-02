@@ -10,6 +10,7 @@ test('xatlas preparation removes duplicates, keeps exposed walls sharp, and pres
   const triangles=faces.flatMap((f,i)=>f.map(ids=>({points:ids.map(j=>p[j]),color:i===5?[.5,.45,.4]:[.65,.63,.58]}))),duplicated=triangles.flatMap(t=>[t,t]);
   const previous=prepareHouse(duplicated),house=await optimizeHouse(duplicated,{budgetMs:1000});
   assert.equal(house.version,3);assert.equal(house.mesh.length,12);assert.equal(house.optimization.removedDuplicates,12);assert.equal(house.faces.length,6);
+  assert.equal(house.optimization.packingMode,'heuristic');
   assert.equal(geometrySignature(previous),geometrySignature(house));assert.ok(house.faces.every(f=>f.boundary.length===4));
   assert.equal(house.faces.filter(f=>f.priority==='hidden').length,1,'Only the inaccessible floor gets a low-detail island');
   assert.equal(house.faces.filter(f=>f.priority==='wall').length,4);

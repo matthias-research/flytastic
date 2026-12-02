@@ -50,119 +50,58 @@ caches. Returning to an already viewed surface avoids rebuilding its heightmaps.
 
 ## Controls
 
-### Photograph a house: first texture workshop
+### Photograph a house
 
-1. Run `npm start`, choose **Swisstopo**, and enable **Nearby houses & trees**.
-2. Zoom close to a house, below 450 m above ground, and wait for its geometry.
-3. Click **Texture a house…**, then click a visible building. The workshop opens
-   that building in another tab. Drag to orbit it, scroll to zoom, and click a
-   face or choose one from the face menu.
-4. Everyone can contribute immediately; there are no accounts or registration.
-5. Choose a JPEG, PNG, or WebP photograph, or drag one onto the photo alignment
-   view (at most 10 MiB / 24 megapixels). Move
-   the four numbered handles until the yellow face outline matches the photo.
-   Scroll over the photo to zoom, drag its background to pan, or enter exact
-   handle coordinates. Switch faces freely while keeping the photograph loaded;
-   returning to a face restores its working alignment for that photo. Loading
-   images, selecting faces, and adjusting handles never change the house texture
-   or display confirmation dialogs.
-6. **Save draft** applies only the current face to the atlas and both house views,
-   preserving other saved faces. Only the baked 4096 × 4096 JPEG is uploaded;
-   the photo and its handle positions stay in your browser. Repeat for other faces.
-   Working alignments on other faces remain temporary until saved.
-7. Until the hosting owner first finalizes a house, each save also updates its
-   provisional rendered texture. After finalization, saves affect only the draft.
-   The owner reviews the draft and clicks **Finalize draft** to replace the
-   rendered texture. Reload the landscape to load the rendered version. Geometry outside edited
-   houses keeps its existing appearance.
+Choose **Swisstopo**, zoom below 450 m above ground and wait for nearby houses.
+Tap a house, then **Texturieren**. The editor opens in the same tab, with the
+landscape and photograph side by side or stacked in portrait. Use **Kamera** or
+**Datei**, move the existing four perspective handles, and choose **Speichern**.
+Only the selected face is saved. Drag the photo to pan and pinch or scroll to
+zoom. A movable divider adjusts the panes. **Speichern** commits the selected face and returns to the previous landscape
+position and display options. **Verwerfen** returns without committing. The house
+updates live during perspective dragging; this preview stays local, with the
+opening texture retained as the baseline. No uploads happen during adjustment.
 
-The left column has two stacked views: an isolated house above and the same
-house in Flytastic below, with aerial imagery, terrain, and nearby houses/trees.
-Both start on the side you clicked in the landscape, with the clicked face
-selected. Cameras are linked by default: orbit or zoom in either pane to update
-both. Uncheck **Link cameras** to inspect hidden faces independently, or click
-**Match views** to copy the last-used camera to the other pane. Drag the divider
-to resize the panes (or focus it and use the up/down arrow keys). Both panes show
-the selected face outline, saved texture, and camera bearing. The isolated view
-uses a bold yellow border with a dark edge, plus dashed edges for hidden faces.
-The **← Flytastic** link returns to the lower landscape pane's current camera,
-including when the two panes are unlinked.
+Contributors need no account. Photos and alignment handles stay in the browser;
+only the baked 4096² JPEG and compact UV/source metadata are persisted. Large
+photos are reduced locally to a 4096-pixel maximum edge; files above 30 MiB are
+rejected. Native HEIC conversion is not implemented.
 
-New layouts are optimized once on the server before the first photo edit. The
-preparation removes duplicate triangles, reconstructs planar boundaries, samples
-visibility from outside the building, and gives exposed walls more detail than
-hidden floors or internal roof caps. xatlas packs the actual face shapes, tries
-rotations and texture densities, and keeps the best valid layout found within a
-12-second packing budget. A separate worker keeps the server responsive; complex
-geometry can take longer overall. Preparation has a 45-second hard timeout.
+All saved drafts appear publicly. The last approved texture stays retained as a
+trusted fallback. Open **Ansicht → Texturen prüfen** for the owner review queue,
+comparison, **Freigeben**, and **Änderungen verwerfen**. Discard restores the
+approved texture, or removes custom texturing if the house was never approved.
+Owner operations reject intervening changes; discard also invalidates older
+editors. Other open visitors reload to see changes; cross-visitor push is absent.
 
-Photo alignment stays upright, independent of atlas placement or rotation. Every
-face, including currently untextured faces, receives its permanent allocation.
-Completed layouts are persisted before photographs are saved and reused across
-users and restarts. Concurrent requests for one building share a preparation;
-at most two different buildings prepare simultaneously. Atlases are 4096²; packing
-runs on a 1024² grid and scales the result, preserving its verified padding.
+Owner access uses `FLYTASTIC_OWNER_KEY`, or the automatically generated `owner-key`
+in `.local/house-textures/`. `FLYTASTIC_TEXTURES` overrides that storage directory.
+Sessions expire after a day or a server restart. Keep the key private. The server
+still binds to loopback. The permanent Cloudflare deployment is described below.
 
-Existing layouts keep their normalized UVs when moving from 1K to 4K; their old
-texture is upscaled on the next save. **Optimize texture layout** removes duplicate
-geometry and transfers the existing atlas into a newly packed draft without
-source photographs. A finalized rendered texture remains unchanged until owner
-approval. The atlas preview and coverage indicator let you inspect the result.
+Preparation removes duplicate triangles, reconstructs connected planar faces,
+and packs their shapes with xatlas. Frozen layouts are reused across sessions;
+geometry is re-extracted from pinned swisstopo tiles. Roof/wall features sharing
+a UUID form one building. New layouts use a 1024² packing grid scaled to 4096²,
+fast heuristic placement with brute-force search disabled, a 12-second packing
+safety ceiling, and a 45-second preparation timeout. Cached layouts stay frozen.
+At most two houses prepare concurrently. Retained slots share matching JPEG assets and
+obsolete files are removed; no source photographs or rollback history are kept.
+Legacy layout optimization remains supported by the storage/editor internals.
 
-Try the complete editing and saving workflow without live geographic downloads
-at `/house-editor.html?demo=1`. This explicitly labeled demo uses a synthetic
-gable-roof house; its lower pane has no live surroundings. It does not alter a
-real building in the landscape.
-
-The server retains two texture slots per house: **draft** and **rendered**. Matching
-slots share one JPEG file; replaced files are deleted. There is no additional
-previous-version history. Small records retain building identity, approval state,
-attribution, and frozen UV frames/source-triangle identifiers. Source photographs,
-handle coordinates, and building vertices are not stored. Geometry is reloaded
-from the pinned swisstopo source. On startup, legacy records are migrated: retained
-texture pixels are preserved and old photo assets, geometry snapshots, accounts,
-and obsolete versions are removed.
-
-Storage defaults to `.local/house-textures/`, excluded from Git. Set
-`FLYTASTIC_TEXTURES` to choose another persistent directory. Owner access uses
-`FLYTASTIC_OWNER_KEY`, configured by the hosting owner, or an automatically
-generated `owner-key` file inside the storage directory. Enter that key under
-**Owner controls** to unlock **Finalize draft** and the review queue. No contributor
-accounts, including a special `root` account, are needed. Owner sessions expire
-after a day or server restart. Keep the key private; it is never served as an asset.
-The server still listens on loopback only; Cloudflare deployment requires a
-separate Workers API/storage adaptation.
-
-The first version uses exact revisioned tile/part/feature identities, connected
-planar triangle groups, optimized polygon packing, manual perspective alignment,
-and one texture per building. Roof and wall features sharing the same swisstopo
-UUID are grouped into one editable building, including UUIDs written with or
-without braces. Clicking either component opens the same geometry and atlas.
-The landscape replacement hides every member of the group. It supports non-convex planar faces and preserves
-holes using the original triangles. There is no automatic migration when source
-geometry changes. Current limits are 50,000 triangles / 800 faces per building
-and 16 resident custom building models. Unused islands use neutral wall/roof colors. Custom houses
-follow the existing detail fade, terrain-cell clipping, and layer cleanup.
-
-Run `npm run test:house-textures` for the Chrome demo pipeline check. Set
-`LIVE_HOUSES=1` when running it to additionally select and texture a real
-swisstopo house and reload it in the landscape. Test data and screenshots use
-separate `.local/house-test-*/` directories. See
-[HOUSE-TEXTURING.md](HOUSE-TEXTURING.md) for the design and milestone scope.
-
-`npm run measure:house-atlas` compares the original shelf layout with optimized
-packing on the revisioned Ritterhaus source. It reports actual polygon coverage,
-facade pixel dimensions, duplicate removal, and elapsed time; artifacts are under
-`.local/house-atlas-benchmark/`. Source imagery is not required. The packer uses
-[xatlas](https://github.com/jpcy/xatlas) through the pinned MIT-licensed
-`xatlas-wasm` dependency.
+Try `/house-editor.html?demo=1` for an offline synthetic house. Run
+`npm run test:house-textures` for the Chrome phone-layout, save, comparison, and
+moderation checks; artifacts use isolated `.local/house-test-*/` directories.
+`npm run measure:house-atlas` measures packing on the revisioned Ritterhaus source.
+See [HOUSE-TEXTURING.md](HOUSE-TEXTURING.md) for identity, retention, and hosting.
 
 ### Nearby houses and trees (Swisstopo)
 
-**Nearby houses & trees** is optional and starts off. Enable it in the Swisstopo
-settings, or use `/?model=swisstopo&detail=1`. It uses the same revisioned official
-swisstopo building and vegetation geometry as SwissExplorer. It adds no facade
-textures, windows, outlines, ambient occlusion, or tree subdivision.
+**Häuser und Bäume** starts enabled in Swisstopo and can be disabled under
+**Ansicht**. Direct links can use `detail=1` or `detail=0`. The layer uses the same
+revisioned official building and vegetation geometry as SwissExplorer. Untouched
+houses retain their sampled roof and neutral wall colors; selection outlines and
+community photo textures are added by the texturing workflow.
 
 Detail enters below 450 m above local ground and leaves above 650 m. In the
 default ground-only mode, only source leaf tiles within 800 m are considered;
@@ -181,8 +120,11 @@ preparation using `KHR_parallel_shader_compile`. Its adapter is pinned to Cesium
 1.146.0 and wraps only the detail models; it changes no global prototypes, GL
 methods or terrain commands. The adapter warms the exact shader variants before
 Cesium initializes their uniform reflection, spreading that work across frames.
-Unsupported engines or browsers retain the photographic terrain. Switching the
-layer off restores model callbacks and releases unfinished shader preparation.
+Phones without that extension use Cesium's normal shader compilation while
+retaining the same tile admission, readiness and clipping rules; initial shader
+compilation may briefly pause a frame. Unsupported Cesium versions still retain
+the photographic terrain. Switching the layer off restores model callbacks and
+releases unfinished shader preparation.
 
 With nearby detail enabled, expand **House appearance · debug** to tune the
 brightness of both symmetric lights together (0–300%), ambient light (0–200%),
@@ -297,7 +239,11 @@ come from the original settlement snapshot (`data/place-identities.json`).
 Reviewed exceptions, including Ürikon/Uerikon, live in
 `data/village-flag-overrides.json`; names alone never establish a match.
 Additional imagery is a separate local PNG sheet, so a failed village-image
-download does not remove existing municipality flags. Credits are linked from
+download does not remove existing municipality flags. Village artwork now loads
+in parallel with the municipality sheet and can display independently. Downloads
+allow 60 seconds for image sheets and retry transient failures once, so a slow
+phone/tunnel connection does not permanently drop the corrected village flag
+after 15 seconds. Credits are linked from
 the main flag credits page.
 
 To prepare additional village images:
@@ -330,7 +276,8 @@ Ambiguous or unlinked places retain their municipality images. Preparation
 checks source hashes and current point coordinates and publishes its manifest
 only after every selected original has been processed successfully.
 Use `node scripts/check-village-flags.mjs` to verify Ürikon and Esslingen's
-artwork in both renderers and municipality fallback when the new sheet fails.
+artwork in both renderers, municipality fallback when the new sheet fails, and
+village artwork arriving after a simulated slow phone download.
 
 To regenerate peaks, save the Overpass response from the exact query recorded
 in `public/overlays/peaks.json`, then run
@@ -431,3 +378,109 @@ Sources: [SWISSIMAGE](https://www.swisstopo.admin.ch/en/orthoimage-swissimage-10
 [swissALTI3D](https://www.swisstopo.admin.ch/en/height-model-swissalti3d),
 [swissSURFACE3D Raster](https://www.swisstopo.admin.ch/en/height-model-swisssurface3d-raster),
 [terrain service](https://docs.geo.admin.ch/visualize-data/terrain-service.html).
+
+
+## Mobile controls
+
+On phones with fullscreen support, turning to landscape offers **Vollbild
+einschalten**. Confirm to hide browser navigation, or choose **Nicht jetzt** to
+continue in the page. Returning to portrait exits fullscreen. Dismissal or manual
+fullscreen exit does not prompt again until the next landscape transition. The
+viewer and photo editor share this behavior; desktop and unsupported browsers
+continue normally. Run `npm run test:fullscreen` for the rotation/browser checks.
+
+Search and **Mein Standort** sit at top left, with **Ansicht** below. Altitude
+above sea level and speed appear at top right; compact flight controls sit at
+bottom right. Location requires browser permission and a secure context. The
+Swisstopo version starts with nearby detail enabled unless `detail=0` is supplied.
+Real-device camera/browser behavior and mobile GPU performance still need field
+validation.
+
+
+`node scripts/check-mobile-houses.mjs` additionally checks a live swisstopo house:
+tap selection, the building card and outline, one landscape editor with nearby
+houses, portrait layout, and the exact return camera. It uses a separate texture
+store and requires live swisstopo access. Viewer regression checks default to Edge;
+set `FLYTASTIC_TEST_BROWSER=chrome` to run them with installed Chrome instead.
+
+
+## Permanent Cloudflare deployment
+
+Live application: **https://flytastic.matthi3010.workers.dev**. This is a separate
+Worker in the same Cloudflare account as Jellyfish. Both original Flytastic and
+Swisstopo are available; this PC can be switched off.
+
+```powershell
+npm test
+npm run test:cloudflare
+npm run deploy
+```
+
+`npm run deploy` builds and publishes the app and vendor assets. It preserves
+saved textures and owner sessions. Deployments are manual; a Git push does not
+publish. `npm run deploy:preview` runs the Cloudflare runtime locally; create an
+ignored `.dev.vars` with test-only `OWNER_KEY` and `SESSION_SECRET` values before
+using the editor locally. Preview storage is separate from production.
+
+The Worker serves static assets and the original landscape API. Original imagery
+archives live as 32 MiB R2 chunks and are decoded on demand. Baked house JPEGs
+also live in the private `flytastic-data` R2 bucket. SQLite-backed Durable Object
+storage holds the texture records and frozen layouts and serializes revisions.
+Browser workers perform xatlas preparation; photos and photo alignment remain
+in the browser. Guest sessions are signed, secure, HTTP-only cookies. Preparation
+is limited to 30 requests per 10 minutes and other contribution writes to 60 per
+hour, for both the guest session and IP address. Owner login permits 10 attempts
+per 15 minutes per IP.
+
+Owner review currently uses the same private key as local hosting, from
+`.local/house-textures/owner-key`, installed as the Worker `OWNER_KEY` secret.
+Cloudflare Access email login and Turnstile are not configured. The current
+shared texture index is intended for the initial deployment; partitioned
+geographic lookup is still needed before nationwide contribution volume.
+
+Initial provisioning used `scripts/configure-cloudflare-secrets.mjs` (once),
+`scripts/upload-cloudflare-data.mjs` (resumable R2 upload), and
+`scripts/import-cloudflare-textures.mjs` (owner-authenticated import into an empty
+store). The three existing saved houses were migrated. Do not rerun secret
+configuration for ordinary deployments: it rotates the session-signing secret.
+Local landscape files, textures, and the owner key are excluded from app builds.
+`node scripts/check-deployment.mjs` checks the live viewers, preparation, and
+migrated data; its baseline checks expect this PC's original dataset and three
+initial house records. Unit/runtime checks use separate test storage.
+
+## Temporary phone preview
+
+A protected Cloudflare Quick Tunnel can expose the local server over HTTPS while
+keeping the app and texture files on this PC. Install the official portable
+`cloudflared-windows-amd64.exe` as `.local/tools/cloudflared.exe`, then run:
+
+```powershell
+./scripts/start-phone-preview.ps1 -AllowedEmail your-email@example.com
+```
+
+The launcher requires a free port (3000 by default), starts hidden tunnel/server
+processes, and prints the temporary URL. Cloudflare restricts access to the
+specified email through a one-time PIN. The launcher sets
+`FLYTASTIC_PUBLIC_ORIGIN` to that exact HTTPS origin so photo saves and owner
+sessions work through the tunnel; forwarded proxy headers are not trusted as an
+origin allowlist. Local HTTP access remains available.
+
+The PC must stay awake with its network connected. Logs and process information
+are saved under `.local/`. Close the temporary preview with:
+
+```powershell
+./scripts/stop-phone-preview.ps1
+```
+
+This uses the existing local texture storage and is separate from the permanent
+Workers/R2 deployment. The URL changes whenever a new tunnel starts.
+
+
+Decoder bundles used by background workers load through `vendor-modules.js`.
+It fetches only same-origin `/vendor/` JavaScript with credentials, checks the
+response type and size, then imports a temporary Blob URL. This avoids retaining
+a failed direct import through an authenticated tunnel. Transient downloads retry
+once and failed promises are evicted so later requests can recover. No tunnel
+access rules are bypassed. Run `node scripts/check-protected-decoders.mjs` for
+worker checks covering authentication, login-page rejection, retry, concurrent
+loading, GeoTIFF exports and actual Draco WASM initialization.

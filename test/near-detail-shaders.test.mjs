@@ -37,3 +37,20 @@ test('shader adapter refuses unsupported engines and releases unfinished GL work
   const detach=warmer.attach(model,{gpuPending:new Set()});model.update({commandList:[]});warmer.frame();warmer.dispose();detach();
   assert.equal(released,1);assert.equal(warmer.status.pending,0);
 });
+
+
+test('mobile GPUs without parallel compilation retain readiness, clipping and cleanup',()=>{
+  const viewer={canvas:{getContext:()=>({getExtension:()=>null})}};
+  const warmer=createDetailShaderWarmup({VERSION:'1.146.0'},viewer);
+  const unrelated={terrain:true},command={house:true};let draws=false,ready=0;
+  const model={update:f=>{if(draws)f.commandList.push(command);}},original=model.update;
+  const entry={gpuPending:new Set(),onGpuReady:()=>ready++};
+  const detach=warmer.attach(model,entry);
+  let frame={commandList:[unrelated]};model.update(frame);assert.equal(ready,0);assert.equal(entry.gpuPending.size,1);
+  draws=true;frame={commandList:[unrelated]};model.update(frame);
+  assert.deepEqual(frame.commandList,[unrelated,command]);assert.equal(ready,1);assert.equal(entry.gpuPending.size,0);
+  assert.equal(warmer.status.mode,'native');assert.equal(warmer.status.compiled,1);
+  entry.canDraw=()=>false;frame={commandList:[unrelated]};model.update(frame);
+  assert.deepEqual(frame.commandList,[unrelated]);assert.equal(ready,1);
+  detach();assert.equal(model.update,original);warmer.dispose();assert.equal(warmer.status.pending,0);
+});

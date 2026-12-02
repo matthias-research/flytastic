@@ -1,35 +1,21 @@
 <!doctype html>
-<html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>House textures · Flytastic</title>
-<link rel="stylesheet" href="/vendor/cesium/Widgets/widgets.css"><link rel="stylesheet" href="/house-editor.css"></head>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Haus texturieren · Flytastic</title><link rel="stylesheet" href="/vendor/cesium/Widgets/widgets.css"><link rel="stylesheet" href="/house-editor.css"></head>
 <body>
-<header><a id="back-to-flytastic" href="/?model=swisstopo&detail=1">← Flytastic</a><strong>House texture workshop</strong><span id="identity">Loading…</span></header>
+<link rel="stylesheet" href="/mobile-fullscreen.css"><script type="module" src="/mobile-fullscreen.js"></script>
 <main>
-  <section class="building" aria-label="House and landscape views">
-    <div class="view-controls"><label><input id="link-cameras" type="checkbox" checked> Link cameras</label><button id="match-views">Match views</button><span>Drag the divider to resize</span></div>
-    <div id="view-stack">
-      <div class="view-pane"><div id="building-view"></div><span class="view-title">Isolated house</span><span id="isolated-compass" class="compass"></span><div class="view-help">Drag to orbit · scroll to zoom · click a face</div></div>
-      <div id="view-divider" role="separator" tabindex="0" aria-label="Resize house and landscape views" aria-orientation="horizontal" aria-valuemin="20" aria-valuemax="80" aria-valuenow="50"></div>
-      <div class="view-pane"><div id="landscape-view"></div><span class="view-title">In Flytastic</span><span id="landscape-compass" class="compass"></span><div id="landscape-status" class="view-help" role="status">Loading surroundings…</div></div>
-    </div>
-  </section>
-  <section class="workspace">
-    <div class="toolbar"><label>Face <select id="faces" aria-label="Building face"></select></label><button id="reset-view">Reset view</button><button id="upgrade-uvs" hidden>Optimize texture layout</button><span id="building-info"></span></div>
-    <p>Load a photo, select a face, and adjust the four handles freely. The yellow border marks the selected face. Only Save changes the house texture. Scroll to zoom; drag the photo to pan.</p>
-    <div class="toolbar"><label class="upload">Choose photo <input id="photo" type="file" accept="image/jpeg,image/png,image/webp"></label><button id="fit">Fit photo</button><button id="reset-alignment">Reset handles</button></div>
-    <div id="photo-dropzone"><canvas id="alignment" width="1000" height="650" aria-label="Drop a photo here and adjust its perspective alignment handles"></canvas><span class="photo-drop-hint">Drop a photo here<br><small>JPEG, PNG or WebP · or use Choose photo</small></span></div>
-    <div class="toolbar"><label>Selected handle <select id="handle"><option value="0">1 · top left</option><option value="1">2 · top right</option><option value="2">3 · bottom right</option><option value="3">4 · bottom left</option></select></label><label>X <input id="handle-x" type="number" step="1"></label><label>Y <input id="handle-y" type="number" step="1"></label></div>
-    <label>Photo source / attribution <input id="provenance" maxlength="2000" placeholder="For example: own photo, November 2026"></label>
-    <div class="toolbar actions"><button id="save" class="primary" disabled>Save draft</button><button id="publish" disabled>Finalize draft</button><button id="reload">Reload draft</button><span id="revision"></span></div>
-    <p id="status" role="status" aria-live="polite">Loading building…</p>
-    <details><summary>Owner controls</summary><p>Everyone can contribute without an account. Only the hosting owner can finalize drafts.</p>
-      <form id="owner-access"><label>Owner key <input id="owner-key" type="password" autocomplete="current-password" required></label><button>Unlock owner controls</button></form>
-      <div id="owner-review" hidden><button id="reviews-load">Refresh review queue</button><span id="review-count"></span><ol id="reviews"></ol></div><button id="logout" hidden>Lock owner controls</button>
-    </details>
-    <details><summary>Draft and rendered texture</summary><button id="history-load">Refresh versions</button><ol id="history"></ol></details>
-    <details><summary>Atlas preview</summary><img id="atlas-preview" alt="Current 4096 by 4096 building atlas"></details>
-    <p class="small">Only the draft and rendered textures are retained, with their UV mapping. Photos stay in your browser. Until the first owner approval, saves appear provisionally in Flytastic.</p>
-  </section>
-</main>
-<script src="/vendor/cesium/Cesium.js"></script><script type="module" src="/house-editor.js"></script>
-</body></html>
+<section class="building" aria-label="Haus in der Landschaft"><div id="building-view"></div><button id="selected-face" class="view-title" title="Texturen prüfen" disabled>Haus wird geladen …</button><span id="landscape-status" class="view-help" role="status"></span></section>
+<div id="view-divider" role="separator" tabindex="0" aria-label="Grösse der Ansichten ändern" aria-valuemin="25" aria-valuemax="75" aria-valuenow="50"></div>
+<section class="workspace" aria-label="Foto anpassen">
+<div id="photo-dropzone"><canvas id="alignment" width="1000" height="650" aria-label="Foto verschieben, mit zwei Fingern zoomen und vier Perspektivgriffe anpassen"></canvas><span class="photo-drop-hint">Foto aufnehmen oder öffnen<small>Vier Griffe passen die Perspektive an</small></span></div>
+<div class="actions"><button id="camera">Kamera</button><button id="file">Datei</button><button id="save" class="primary" disabled>Speichern</button><a id="back-to-flytastic" href="/?model=swisstopo&detail=1">Verwerfen</a></div>
+<p id="status" role="status" aria-live="polite">Haus wird geladen …</p>
+<input id="photo" type="file" accept="image/jpeg,image/png,image/webp"><input id="camera-photo" type="file" accept="image/*" capture="environment">
+</section></main>
+<dialog id="review-dialog" aria-label="Texturen prüfen"><div class="review-heading"><strong>Texturen prüfen</strong><button id="review-close" aria-label="Prüfansicht schliessen">×</button></div>
+<details open><summary>Owner controls</summary><p>Nur der Hosting-Eigentümer kann Texturen freigeben oder Änderungen verwerfen.</p><form id="owner-access"><label>Owner key <input id="owner-key" type="password" autocomplete="current-password" required></label><button>Unlock owner controls</button></form>
+<div id="owner-review" hidden><div class="review-actions"><button id="inspect-draft">Entwurf</button><button id="inspect-approved">Freigegeben</button><button id="publish" disabled>Freigeben</button><button id="discard" disabled>Änderungen verwerfen</button><button id="reload">Entwurf neu laden</button></div><p id="revision"></p><button id="reviews-load">Liste aktualisieren</button><span id="review-count"></span><ol id="reviews"></ol></div><button id="logout" hidden>Sperren</button></details>
+<p id="review-status" role="status"></p><span id="identity" hidden></span>
+</dialog>
+<!-- Retained editor diagnostics are available programmatically, outside the contribution UI. -->
+<div hidden><header><strong>Haus texturieren</strong></header><select id="faces"></select><button id="reset-view"></button><button id="upgrade-uvs"></button><span id="building-info"></span><button id="fit"></button><button id="reset-alignment"></button><select id="handle"><option value="0">1</option><option value="1">2</option><option value="2">3</option><option value="3">4</option></select><input id="handle-x" type="number"><input id="handle-y" type="number"><input id="provenance" maxlength="2000"><button id="history-load"></button><ol id="history"></ol><img id="atlas-preview" alt="Texturatlas"></div>
+<script src="/vendor/cesium/Cesium.js"></script><script type="module" src="/house-editor.js"></script></body></html>

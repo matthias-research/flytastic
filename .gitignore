@@ -1,5 +1,9 @@
 # Dependencies, local Python environment, browser profiles, and verification output.
 node_modules/
+.cloudflare/
+.wrangler/
+.dev.vars
+.dev.vars.*
 .local/
 *.log
 # Keep dataset binaries local; version the manifests and preparation scripts.

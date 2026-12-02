@@ -65,3 +65,19 @@ test('explicit legacy UV upgrade preserves photo correspondence and exact geomet
   assert.equal(mapped.f0.image,edits.f0.image);assert.equal(mapped.f0.author,'Owner');assert.deepEqual(upgraded.mesh,old.mesh);assert.deepEqual(upgraded.origin,old.origin);
   frameCorners(upgraded.faces[0]).forEach(p=>project(h,p).forEach((v,i)=>assert.ok(Math.abs(v-imagePoint(p)[i])<1e-8)));
 });
+
+
+test('live preview face attributes isolate each face without changing geometry or UVs',()=>{
+  const house=prepareHouse([
+    {points:[[0,0,0],[3,0,0],[0,3,0]],color:[.6,.6,.6]},
+    {points:[[0,0,0],[0,0,3],[3,0,0]],color:[.7,.7,.7]},
+  ]);
+  const saved=houseGltf(house,'/atlas.jpeg'),preview=houseGltf(house,'/atlas.jpeg',{previewFaceIds:true});
+  assert.equal(saved.meshes[0].primitives[0].attributes._PREVIEW_FACE,undefined);
+  const accessor=preview.accessors[preview.meshes[0].primitives[0].attributes._PREVIEW_FACE],view=preview.bufferViews[accessor.bufferView];
+  const bytes=Buffer.from(preview.buffers[0].uri.split(',')[1],'base64');
+  const ids=Array.from({length:accessor.count},(_,i)=>bytes.readFloatLE(view.byteOffset+i*4));
+  assert.deepEqual(ids,house.faces.flatMap((f,i)=>f.members.flatMap(()=>[i,i,i])));
+  const originalBytes=Buffer.from(saved.buffers[0].uri.split(',')[1],'base64');
+  assert.deepEqual(bytes.subarray(0,originalBytes.length),originalBytes,'Saved positions, UVs and normals are byte-for-byte unchanged');
+});
