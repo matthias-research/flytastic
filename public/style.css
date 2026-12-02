@@ -88,3 +88,5 @@ aside{top:calc(max(16px,env(safe-area-inset-top)) + 112px);left:max(16px,env(saf
 #message{bottom:40px;z-index:7;background:#252429ed;border-color:#514b5b;border-radius:8px;font-size:14px;padding:10px 16px;pointer-events:none}#renderer-credits{bottom:26px;left:8px;max-width:55vw}#overlay-credits{bottom:8px;left:8px;background:#252429aa;font-size:10px}
 @media(max-width:600px){.place-search{width:max(100px,calc(100vw - 222px));min-width:0}#locate{left:calc(max(16px,env(safe-area-inset-left)) + max(100px,100vw - 222px) + 8px)}.telemetry{right:10px;padding:8px;width:112px;min-width:0}.telemetry span{gap:6px}.telemetry strong{font-size:17px}.telemetry small{font-size:10px}.flight-controls{--pad-size:100px;padding:9px;right:12px}.flight-joysticks{gap:8px}#flight-height-pad,#flight-pitch-pad{width:44px}#house-card{bottom:180px;left:12px;width:min(280px,calc(100vw - 24px))}#message{bottom:175px;max-width:calc(100vw - 24px)}#overlay-credits{max-width:90vw}}
 @media(max-height:480px){.flight-controls{--pad-size:88px}aside{max-height:calc(100dvh - 135px)}#house-card{left:auto;right:260px;bottom:44px}}
+
+#house-geometry{font-size:12px;color:#b2aebc}

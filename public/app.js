@@ -103,8 +103,15 @@ surface.addEventListener('pointerup',e=>{
   if(!source){closeHouse();return;}pauseFlight();
   selectedHouse={tile:{url:source.tile.url,frame:source.tile.frame,upAxis:source.tile.upAxis},part:source.part,feature:source.feature,members:source.members,buildingId:source.buildingId,view:renderer.editorView?.(e.clientX-r.left,e.clientY-r.top)};
   $('house-card').hidden=false;$('house-identity').textContent=source.buildingId?`Gebäude ${source.buildingId}`:'Gebäude ausgewählt';
-  const generation=++selectionGeneration;
-  import('./house-building.js').then(m=>m.extractBuilding(selectedHouse)).then(result=>{if(generation===selectionGeneration)renderer.highlightHouse?.(result.triangles);}).catch(()=>{});
+  $('house-geometry').textContent='Geometrie wird geladen …';
+  const generation=++selectionGeneration,selection=selectedHouse;
+  import('./house-building.js').then(m=>m.extractBuilding(selection)).then(result=>{
+    if(generation!==selectionGeneration)return;
+    const vertices=new Set();for(const triangle of result.triangles)for(const point of triangle.points)vertices.add(point.join(','));
+    const count=n=>n.toLocaleString('de-CH');
+    $('house-geometry').textContent=`${count(vertices.size)} Vertices · ${count(result.triangles.length)} Dreiecke`;
+    renderer.highlightHouse?.(result.triangles);
+  }).catch(()=>{if(generation===selectionGeneration)$('house-geometry').textContent='Geometrie nicht verfügbar';});
   $('view-options').hidden=true;$('view-menu').setAttribute('aria-expanded','false');
 },{capture:true});
 $('detail-surface').onchange=()=>{

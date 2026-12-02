@@ -1,11 +1,47 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {prepareHouse,frameCorners,homography,project} from '../public/house-geometry.js';
-import {projectHouse,faceWorldPoint,projectedEdits,projectedFaceFrame,visibilityBuffer,facingFaces,PHOTO_FRAME,visibleProjectedEdges} from '../public/house-projection.js';
+import {projectHouse,faceWorldPoint,projectedEdits,projectedFaceFrame,projectedSelectionFrame,visibilityBuffer,facingFaces,PHOTO_FRAME,visibleProjectedEdges,reframeProjectionHandles} from '../public/house-projection.js';
 
 const sheet=(x0,x1,z)=>[{points:[[x0,-1,z],[x1,-1,z],[x1,1,z]]},{points:[[x0,-1,z],[x1,1,z],[x0,1,z]]}];
 const camera={position:[0,0,5],direction:[0,0,-1],up:[0,1,0]};
 const projectFor=house=>projectHouse(house,{...camera,position:camera.position.map((v,i)=>v-house.origin[i])});
+
+test('selection handles bound only the selected faces and grow to their union',()=>{
+  const house=prepareHouse([...sheet(-1,0,1),...sheet(-1,1,0)],256),projection=projectFor(house),[front,back]=house.faces;
+  const single=projectedSelectionFrame(house,[front.id],projection),both=projectedSelectionFrame(house,new Set([front.id,back.id]),projection);
+  assert.deepEqual(single,projectedFaceFrame(house,front,projection));
+  assert.ok(single[1][0]<both[1][0]);assert.deepEqual(both,PHOTO_FRAME);
+  assert.equal(projectedSelectionFrame(house,[],projection),undefined);
+  assert.equal(projectedSelectionFrame(house,['missing'],projection),undefined);
+});
+
+test('camera footprint changes preserve exact pixel size and existing perspective adjustments',()=>{
+  const original=[[100,100],[900,100],[900,1100],[100,1100]],wide=reframeProjectionHandles(original,[800,1000],[1000,500]);
+  assert.ok(Math.abs((wide[1][0]-wide[0][0])/(wide[3][1]-wide[0][1])-2)<1e-9,'A tall opening view becomes a wide outline when the house turns');
+  const center=points=>project(homography(PHOTO_FRAME,points),[.5,.5]);
+  assert.deepEqual(center(wide),center(original),'Camera orbit does not move the alignment center');
+  assert.ok(Math.abs(wide[1][0]-wide[0][0]-1000)<1e-8);assert.ok(Math.abs(wide[3][1]-wide[0][1]-500)<1e-8);
+  const zoomed=reframeProjectionHandles(original,[800,1000],[1600,2000]);
+  assert.ok(Math.abs(zoomed[1][0]-zoomed[0][0]-1600)<1e-8);assert.ok(Math.abs(zoomed[3][1]-zoomed[0][1]-2000)<1e-8);
+  const adjusted=[[120,50],[850,130],[700,1000],[180,900]],after=reframeProjectionHandles(adjusted,[800,1000],[1000,500]),back=reframeProjectionHandles(after,[1000,500],[800,1000]);
+  back.forEach((p,i)=>p.forEach((v,k)=>assert.ok(Math.abs(v-adjusted[i][k])<1e-6,'Orbiting back recovers the exact user perspective')));
+  const expected=project(homography(PHOTO_FRAME,adjusted),[.5+(1-.5)/.8,.5+(1-.5)*.5]);
+  const actual=project(homography(PHOTO_FRAME,after),[1,1]);
+  actual.forEach((v,k)=>assert.ok(Math.abs(v-expected[k])<1e-6));
+});
+
+test('multiple-face selection shares the full-mesh transform and filters ineligible faces',()=>{
+  const house=prepareHouse([...sheet(-1,0,1),...sheet(-1,1,0),...sheet(2,3,0).map(t=>({points:[...t.points].reverse()}))],256),projection=projectFor(house);
+  const eligible=facingFaces(house,projection).map(f=>f.id),handles=[[20,30],[580,50],[540,470],[40,450]];
+  const all=projectedEdits(house,projection,handles,'photo',128),selected=projectedEdits(house,projection,handles,'photo',128,new Set(house.faces.map(f=>f.id)));
+  assert.deepEqual(Object.keys(selected),eligible);
+  for(const face of house.faces.filter(f=>eligible.includes(f.id)))for(const point of face.points.flat())assert.deepEqual(selected[face.id].mapPoint(point),all[face.id].mapPoint(point));
+  const one=projectedEdits(house,projection,handles,'photo',128,[eligible[0]]);
+  assert.deepEqual(Object.keys(one),[eligible[0]]);
+  assert.deepEqual(one[eligible[0]].mapPoint([.1,.1]),all[eligible[0]].mapPoint([.1,.1]),'Selection changes never resize the shared frame');
+  assert.deepEqual(projectedEdits(house,projection,handles,'photo',128,[]),{});
+});
 
 test('one photo transform maps multiple planar faces consistently with the camera projection',()=>{
   const house=prepareHouse([...sheet(-1,0,1),...sheet(-1,1,0)],256),projection=projectFor(house);

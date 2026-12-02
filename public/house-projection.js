@@ -4,6 +4,15 @@ export const PHOTO_FRAME=[[0,0],[1,0],[1,1],[0,1]];
 export const FACING_THRESHOLD=-.15;
 const unit=v=>v.map(x=>x/Math.hypot(...v));
 
+// Rebase the shared transform using the actual left-view footprint in CSS
+// pixels. Camera zoom and rotation change the mesh, never a panel-fit scale.
+export function reframeProjectionHandles(handles,previousSize,nextSize) {
+  if(!handles||![previousSize,nextSize].every(s=>Array.isArray(s)&&s.length===2&&s.every(v=>Number.isFinite(v)&&v>0)))throw Error('Invalid projection size.');
+  const h=homography(PHOTO_FRAME,handles);
+  const reframed=PHOTO_FRAME.map(([x,y])=>project(h,[.5+(x-.5)*nextSize[0]/previousSize[0],.5+(y-.5)*nextSize[1]/previousSize[1]]));
+  homography(PHOTO_FRAME,reframed);return reframed;
+}
+
 // Camera coordinates use geographic/world axes, relative to the house origin.
 export function projectHouse(house,camera) {
   const forward=unit(camera.direction),right=unit(cross(forward,camera.up)),up=cross(right,forward);
@@ -33,10 +42,15 @@ export function facingFaces(house,projection,threshold=FACING_THRESHOLD) {
 }
 
 export function projectedFaceFrame(house,face,projection) {
-  if(!face||!projection)return undefined;
+  return projectedSelectionFrame(house,face?[face.id]:[],projection);
+}
+
+export function projectedSelectionFrame(house,faceIds,projection) {
+  if(!house||!projection)return undefined;
+  const selected=new Set(faceIds);
   let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
-  for(const i of face.members)for(const [x,y]of projection.triangles[i]){x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);}
-  if(x1-x0<1e-7||y1-y0<1e-7)return undefined;
+  for(const face of house.faces)if(selected.has(face.id))for(const i of face.members)for(const [x,y]of projection.triangles[i]){x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);}
+  if(!Number.isFinite(x0)||x1-x0<1e-7||y1-y0<1e-7)return undefined;
   return [[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
 }
 
@@ -110,15 +124,18 @@ export function drawVisibleEdges(ctx,edges,transform,width=2,color='#ffd126') {
 }
 
 export function projectedEdits(house,projection,handles,image,resolution=2048,selectedFaceId) {
-  const selected=house.faces.find(f=>f.id===selectedFaceId),frame=selectedFaceId===undefined?PHOTO_FRAME:projectedFaceFrame(house,selected,projection);
+  const multiple=Array.isArray(selectedFaceId)||selectedFaceId instanceof Set;
+  const ids=multiple?new Set(selectedFaceId):undefined;
+  const selected=house.faces.find(f=>f.id===selectedFaceId),frame=multiple||selectedFaceId===undefined?PHOTO_FRAME:projectedFaceFrame(house,selected,projection);
   if(!frame)throw Error('Choose a visible face before setting its texture.');
   const h=homography(PHOTO_FRAME,handles),visible=visibilityBuffer(projection,resolution),edits={};
   const inFrame=p=>[(p[0]-frame[0][0])/(frame[1][0]-frame[0][0]),(p[1]-frame[0][1])/(frame[3][1]-frame[0][1])];
-  for(const face of facingFaces(house,projection).filter(f=>selectedFaceId===undefined||f.id===selectedFaceId)) {
+  for(const face of facingFaces(house,projection).filter(f=>ids?ids.has(f.id):selectedFaceId===undefined||f.id===selectedFaceId)) {
     // Validate only the user's shared frame. A face's enclosing rectangle can
     // cross a perspective horizon outside its actual polygon; it is not an
     // alignment quadrilateral and must not reject an otherwise valid save.
     edits[face.id]={image,preserve:true,
+      mapWorldPoint:p=>project(h,inFrame(projection.point(p))),worldVisible:visible,
       mapPoint:p=>project(h,inFrame(projection.point(faceWorldPoint(house,face,p)))),
       visible:p=>visible(faceWorldPoint(house,face,p))};
   }

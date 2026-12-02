@@ -59,25 +59,40 @@ by default for Swisstopo and can be disabled. Address matching is deferred.
 1. Tap a visible house to highlight it and open its building card. Choose
    **Texturieren**. Flight pauses and the editor opens in the same tab; closing
    returns to the previous landscape position and display settings.
-2. One landscape view orbits the textured house. Tap one roof or wall to select
-   it. An orange highlight marks that face in the landscape and its orange
-   boundary appears over the photo. The photo panel shows only the active face.
-   The landscape also shows visible roof ridges, eaves, and wall corners.
+2. One landscape view orbits the textured house. Tap a roof or wall to select
+   it; clicking a selected face deselects it. Shift-click toggles without clearing
+   other selections. Shift-drag selects faces if its first face was unselected,
+   or deselects them if it was selected. The operation stays fixed throughout the
+   stroke, including when revisiting a face, and does not move the camera or
+   reset alignment. The circular brush has a 20 CSS-pixel radius and sweeps the
+   area between pointer events. Projected triangle intersection catches subpixel
+   borders; reciprocal-depth checks exclude surfaces hidden by the building.
+   A ring appears while Shift is held over the house, or during a stroke.
+   **Select all** selects only faces with normal dot
+   viewing direction below -0.15. **Deselect all** clears selection. Orange
+   highlights mark selected faces in both panels. Both panels show visible roof
+   ridges, eaves, and wall corners for alignment.
 3. Landscape and photo occupy the left and right panes in landscape orientation,
    or top and bottom in portrait. Drag their divider to resize.
 4. **Kamera** requests a new photo using the outward-facing camera;
    **Datei** chooses an existing JPEG, PNG, or WebP. Files above 30 MiB are rejected;
    large photos are reduced in the browser to a maximum 4096-pixel edge. Native
    HEIC conversion is not implemented. Loading another photo retains Set work.
-5. Four handles surround the selected face's projected bounds at the full-house
-   scale and position; choosing a smaller face does not enlarge it or move the
-   3D camera. Only its outline is shown over the photo. Drag the photo to
+5. Four handles surround the projected bounds of the selected faces, including
+   their combined bounds for a multi-face selection. An empty selection has no
+   handles. Changing the selection updates this boundary without resizing the
+   mesh or changing the shared transform. Selecting faces does not move the 3D
+   camera. The unadjusted outline has the
+   same CSS-pixel width and height as the left mesh, centered in the photo panel.
+   Camera zoom and pane resizing retain this match without panel-fit scaling.
+   Drag the photo to
    pan and pinch or scroll to zoom beneath the fixed handles. Individual handles
-   adjust perspective. Orbiting updates the selected face's projection without
-   resetting the transform. Choosing a different face starts with a fresh
+   adjust perspective. Orbiting updates the house projection and frame aspect
+   without resetting perspective adjustments or the photo view. Choosing a different face starts with a fresh
    transform, centered photo, and initial zoom, retaining the loaded photo and
-   every already Set face. Hidden edges and triangulation diagonals are omitted.
-6. **Set** bakes only the selected camera-facing face into a local 4K working
+   every already Set face. Shift-click and selection buttons preserve alignment.
+   Hidden edges and triangulation diagonals are omitted.
+6. **Set** bakes only the selected camera-facing faces into a local 4K working
    atlas, keeps the editor open, and updates the house in place. A 2048-square
    building depth buffer protects hidden portions, including on partially visible
    faces. Faces must have normal dot viewing direction below -0.15. Other faces
@@ -112,8 +127,16 @@ The Ritterhaus in Uerikon uses roof feature 1 and wall feature 8 in publication
 texture. Its 528 source triangles include 264 duplicates.
 
 The preparation worker removes duplicate triangles, recovers connected planar
-faces, estimates exterior visibility, and gives exposed walls more texture density
-than hidden undersides. xatlas packs the polygon shapes with rotations and
+faces for selection, and welds coincident source positions into an indexed mesh.
+Version 4 uses xatlas to unwrap connected surfaces, including curved roofs,
+independently of those editable faces. Adjacent faces can share UV vertices;
+chart cuts duplicate UV vertices where needed, even within an editable face.
+Exposed walls receive higher density than roofs and hidden surfaces. Overlapping
+source triangles are separated into charts instead of shrinking the entire atlas
+until overlaps fall below the validation grid. Unsaved caches from the earlier
+version-4 algorithm regenerate; saved texture layouts remain frozen.
+The old 800-planar-face packing limit does not apply to these layouts; the
+50,000-source-triangle limit remains. xatlas packs the charts with rotations and
 bounded heuristic trials, with brute-force placement disabled. Packing uses a
 1024² working grid; the frozen layout is scaled to 4096², including its padding.
 The search stops after its fixed trial count, with twelve seconds as a safety
@@ -125,8 +148,9 @@ Wall/photo coordinates follow geographic up. Roofs use uphill or north as an
 orientation reference. The face's physical editing frame is independent of the
 island's atlas rotation. Existing triangles render non-convex surfaces and holes;
 the application does not retriangulate a face for each handle adjustment.
-Vertices on different faces can share a 3D position while having separate UVs
-at texture seams.
+Texture baking rasterizes each UV triangle and interpolates its actual source
+position for photo projection and visibility. Padding grows only into empty
+atlas space, preserving neighbouring editable faces in the same chart.
 
 Layouts are frozen across edits and restarts. Resolution changes scale pixel
 coordinates while retaining normalized UVs. Explicit **Optimize texture layout**
@@ -148,8 +172,9 @@ drafts and rendered files are removed after committing their replacements.
 Small metadata records contain:
 
 - Building identity and its pinned source locator.
-- Frozen UV transforms, planar projection frames, face membership, and compact
-  source-triangle identifiers.
+- Frozen UV vertices, triangle UV indices and chart IDs for version 4; affine UV
+  transforms for older layouts; planar projection frames, face membership, and
+  compact source-triangle identifiers. UV indices share vertices within charts.
 - Slot revision numbers, approval state, dates, and supplied photo attribution.
 
 Building vertices, copied source tiles, original photographs, and photograph
@@ -157,7 +182,7 @@ alignment handles are not persisted. Source vertices are re-extracted from
 swisstopo and matched to the compact layout when an editor or custom model loads.
 Unmatched source geometry fails rather than silently applying the wrong texture.
 
-A save draws the existing JPEG into a canvas and replaces the selected island.
+A save draws the existing JPEG into a canvas and replaces selected surface pixels.
 Unchanged regions pass through JPEG encoding again; without originals, repeated
 saves cannot be rebuilt from lossless photo sources. This is the accepted storage
 tradeoff for this version.

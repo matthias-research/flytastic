@@ -7,6 +7,8 @@ import {createHash} from 'node:crypto';
 import {createHouseStore,sourceKey} from '../lib/house-store.mjs';
 import {prepareHouse} from '../public/house-geometry.js';
 import {compactHouse} from '../public/house-layout.js';
+import {optimizeHouse} from '../lib/house-optimize.mjs';
+import {curvedHouse} from '../scripts/fixtures/curved-house.mjs';
 
 const source={tile:{url:'https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/v1/20260520/demo.b3dm',frame:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],upAxis:'Z'},part:0,feature:0};
 const id=createHash('sha256').update(sourceKey(source)).digest('hex');
@@ -31,6 +33,51 @@ test('multi-face saves validate the complete selection and retain attribution fo
   assert.deepEqual(Object.keys(stored.draft.edits),data.faces);
   for(const face of data.faces)assert.equal(stored.draft.edits[face].provenance,'Shared photo');
   assert.equal((await send(`/${id}/save`,data)).status,409);
+});
+
+test('unsupported building preparation reports its cause and preserves saved textures',async t=>{
+  const {directory,send}=await setup(t);
+  await writeFile(path.join(directory,`prepared-${id}.json`),JSON.stringify({source,house}));
+  const saved=await send(`/${id}/save`,{source,house,face:'f0',baseRevision:0,atlas:`data:image/jpeg;base64,${jpeg().toString('base64')}`});
+  assert.equal(saved.status,200);
+  const complex=[{points:[[0,0,0],[1,0,0],[2,0,0]],color:[.6,.6,.6]}];
+  const response=await send('/prepare',{source,triangles:complex,upgrade:true,baseRevision:1});
+  assert.equal(response.status,422);
+  assert.match(response.body.error,/no non-degenerate triangles/);
+  assert.doesNotMatch(response.body.error,/storage failed/i);
+  const retained=await send(`/${id}`);
+  assert.equal(retained.body.atlas,saved.body.atlas);
+  assert.equal(retained.body.revision,1);
+});
+
+test('indexed UV layouts save more than 800 faces and survive storage restart',async t=>{
+  const triangles=curvedHouse(),layout=compactHouse(await optimizeHouse(triangles,{budgetMs:0}));
+  const {directory,send}=await setup(t,undefined,{clientPreparation:true});
+  for(const change of [h=>{h.uvIndices[0][0]=h.uvs.length;},h=>{h.uvCharts.pop();},h=>{h.uvs[0][0]=NaN;},h=>{h.faces[0].members.push(h.faces[1].members[0]);}]){
+    const bad=structuredClone(layout);change(bad);
+    assert.equal((await send('/prepare',{source,triangles,house:bad})).status,400,'Malformed indexed layouts are rejected before storage');
+  }
+  assert.equal((await send('/prepare',{source,triangles,house:layout})).status,200);
+  const faces=layout.faces.slice(-2).map(f=>f.id),saved=await send(`/${id}/save`,{source,house:layout,faces,baseRevision:0,atlas:`data:image/jpeg;base64,${jpeg().toString('base64')}`});
+  assert.equal(saved.status,200);assert.ok(saved.body.house.faces.length>800);
+  assert.deepEqual(Object.keys(saved.body.edits),faces);
+  const restarted=await setup(t,directory),loaded=await restarted.send(`/${id}`);
+  assert.equal(loaded.body.house.version,4);assert.deepEqual(loaded.body.house.uvIndices,layout.uvIndices);assert.deepEqual(loaded.body.house.uvs,layout.uvs);
+  assert.deepEqual(await readFile(path.join(directory,'assets',loaded.body.atlas.split('/').pop())),jpeg());
+});
+
+test('obsolete unsaved UV caches regenerate while saved layouts stay frozen',async t=>{
+  const {directory,send}=await setup(t,undefined,{clientPreparation:true});
+  const current=compactHouse(await optimizeHouse(triangles,{budgetMs:0})),obsolete=structuredClone(current);
+  obsolete.optimization={algorithm:'xatlas-0.2.0',coverage:.0001};
+  await writeFile(path.join(directory,`prepared-${id}.json`),JSON.stringify({source,house:obsolete}));
+  assert.equal((await send('/prepare',{source})).body.requiresPreparation,true);
+  assert.equal((await send('/prepare',{source,triangles,house:current})).status,200);
+  assert.equal((await send('/prepare',{source})).body.cached,true);
+  // A saved texture's frozen layout must not be silently replaced by a new packer.
+  await writeFile(path.join(directory,`prepared-${id}.json`),JSON.stringify({source,house:obsolete}));
+  assert.equal((await send(`/${id}/save`,{source,house:obsolete,face:'f0',baseRevision:0,atlas:`data:image/jpeg;base64,${jpeg().toString('base64')}`})).status,200);
+  assert.deepEqual((await send('/prepare',{source})).body.house,obsolete);
 });
 test('anonymous drafts render provisionally; hosting owner approval protects the rendered slot; only two textures survive',async t=>{
   const {directory,send}=await setup(t);await send('/session');await writeFile(path.join(directory,`prepared-${id}.json`),JSON.stringify({source,house}));

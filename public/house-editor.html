@@ -3,10 +3,10 @@
 <body>
 <link rel="stylesheet" href="/mobile-fullscreen.css"><script type="module" src="/mobile-fullscreen.js"></script>
 <main>
-<section class="building" aria-label="Haus in der Landschaft"><div id="building-view"></div><button id="selected-face" class="view-title" title="Texturen prüfen" disabled>Haus wird geladen …</button><span id="landscape-status" class="view-help" role="status"></span></section>
+<section class="building" aria-label="Haus in der Landschaft"><div id="building-view"></div><button id="selected-face" class="view-title" title="Texturen prüfen" disabled>Haus wird geladen …</button><div class="selection-actions"><button id="select-all" disabled>Select all</button><button id="deselect-all" disabled>Deselect all</button></div><span id="landscape-status" class="view-help" role="status"></span></section>
 <div id="view-divider" role="separator" tabindex="0" aria-label="Grösse der Ansichten ändern" aria-valuemin="25" aria-valuemax="75" aria-valuenow="50"></div>
 <section class="workspace" aria-label="Foto anpassen">
-<div id="photo-dropzone"><canvas id="alignment" width="1000" height="650" aria-label="Foto verschieben, mit zwei Fingern zoomen und vier Perspektivgriffe anpassen"></canvas><span class="photo-drop-hint">Foto aufnehmen oder öffnen<small>Links eine Fläche wählen · Orange Fläche hier ausrichten</small></span></div>
+<div id="photo-dropzone"><canvas id="alignment" width="1000" height="650" aria-label="Foto verschieben, mit zwei Fingern zoomen und vier Perspektivgriffe anpassen"></canvas><span class="photo-drop-hint">Foto aufnehmen oder öffnen<small>Klick schaltet Flächen um · Umschalt + Ziehen malt die Auswahl · Hauskanten hier ausrichten</small></span></div>
 <div class="actions"><button id="camera">Kamera</button><button id="file">Datei</button><button id="set" disabled>Set</button><button id="save" class="primary" disabled>Speichern</button><a id="back-to-flytastic" href="/?model=swisstopo&detail=1">Verwerfen</a></div>
 <p id="status" role="status" aria-live="polite">Haus wird geladen …</p>
 <input id="photo" type="file" accept="image/jpeg,image/png,image/webp"><input id="camera-photo" type="file" accept="image/*" capture="environment">

@@ -1,4 +1,5 @@
-import {SIZE,frameCorners,homography,project,faceToAtlas,atlasToFace} from './house-geometry.js';
+import {SIZE,frameCorners,homography,project,faceToAtlas,atlasToFace,barycentric,interpolateTriangle} from './house-geometry.js';
+import {rasterTriangle} from './house-atlas-layout.js';
 
 export async function readImage(url) {
   const image=new Image();image.src=url;await image.decode();
@@ -7,9 +8,10 @@ export async function readImage(url) {
 }
 export function facePath(ctx,face) {
   ctx.beginPath();
-  for(const t of face.points){t.forEach((p,i)=>ctx[i?'lineTo':'moveTo'](...faceToAtlas(face,p)));ctx.closePath();}
+  for(const t of face.atlasTriangles||face.points.map(t=>t.map(p=>faceToAtlas(face,p)))){t.forEach((p,i)=>ctx[i?'lineTo':'moveTo'](...p));ctx.closePath();}
 }
 export async function bakeAtlas(house,edits,highlight,baseAtlas) {
+  if(house.version===4)return bakeIndexedAtlas(house,edits,highlight,baseAtlas);
   const size=house.size||SIZE,atlas=document.createElement('canvas');atlas.width=atlas.height=size;const ctx=atlas.getContext('2d');
   ctx.fillStyle='#a6a194';ctx.fillRect(0,0,SIZE,SIZE);
   if(typeof baseAtlas==='string')baseAtlas=await readImage(baseAtlas);
@@ -46,4 +48,68 @@ export async function bakeAtlas(house,edits,highlight,baseAtlas) {
     ctx.drawImage(layer,left,top);
   }
   return atlas;
+}
+
+const ownerCache=new WeakMap();
+function atlasOwners(house) {
+  let owners=ownerCache.get(house);if(owners)return owners;
+  owners=new Uint32Array(house.size*house.size);
+  house.uvIndices.forEach((ids,index)=>rasterTriangle(ids.map(i=>house.uvs[i]),(x,y)=>{owners[y*house.size+x]=index+1;},house.size));
+  ownerCache.set(house,owners);return owners;
+}
+
+async function bakeIndexedAtlas(house,edits,highlight,baseAtlas) {
+  const size=house.size,atlas=document.createElement('canvas');atlas.width=atlas.height=size;
+  const ctx=atlas.getContext('2d');ctx.fillStyle='#a6a194';ctx.fillRect(0,0,size,size);
+  if(typeof baseAtlas==='string')baseAtlas=await readImage(baseAtlas);
+  if(baseAtlas)ctx.drawImage(baseAtlas,0,0,size,size);
+  const output=ctx.getImageData(0,0,size,size),pixels=output.data,owners=atlasOwners(house),images=new Map(),changed=new Set();
+  for(const face of house.faces) {
+    const edit=edits[face.id];if(baseAtlas&&!edit&&face.id!==highlight)continue;
+    let photo,h;
+    if(edit){
+      photo=images.get(edit.image);
+      if(!photo){const image=await readImage(edit.image),input=document.createElement('canvas');input.width=image.width;input.height=image.height;const c=input.getContext('2d',{willReadFrequently:true});c.drawImage(image,0,0);photo={width:image.width,height:image.height,pixels:c.getImageData(0,0,image.width,image.height).data};images.set(edit.image,photo);}
+      if(!edit.mapPoint)h=homography(frameCorners(face),edit.handles);
+    }
+    const color=(face.color||[.65,.63,.58]).map(v=>Math.round(v*255));
+    face.members.forEach((member,index)=>{
+      changed.add(member+1);const uv=face.atlasTriangles[index],local=face.points[index];
+      rasterTriangle(uv,(x,y)=>{
+        const at=(y*size+x)*4;if(owners[y*size+x]!==member+1)return;
+        if(!baseAtlas||!edit?.preserve){pixels.set(color,at);pixels[at+3]=255;}
+        if(photo){
+          const weights=barycentric(uv,[x+.5,y+.5]),p=interpolateTriangle(local,weights);
+          const world=edit.mapWorldPoint?interpolateTriangle(house.mesh[member].points,weights):undefined;
+          const visible=edit.worldVisible&&world?edit.worldVisible(world):!edit.visible||edit.visible(p);
+          if(!visible)return;
+          const [sx,sy]=world?edit.mapWorldPoint(world):edit.mapPoint?edit.mapPoint(p):project(h,p);
+          if(!Number.isFinite(sx)||!Number.isFinite(sy)||sx<0||sy<0||sx>=photo.width||sy>=photo.height)return;
+          const ix=Math.floor(sx),iy=Math.floor(sy),jx=Math.min(photo.width-1,ix+1),jy=Math.min(photo.height-1,iy+1),fx=sx-ix,fy=sy-iy;
+          for(let c=0;c<4;c++)pixels[at+c]=(1-fx)*(1-fy)*photo.pixels[(iy*photo.width+ix)*4+c]+fx*(1-fy)*photo.pixels[(iy*photo.width+jx)*4+c]+(1-fx)*fy*photo.pixels[(jy*photo.width+ix)*4+c]+fx*fy*photo.pixels[(jy*photo.width+jx)*4+c];
+        }
+        if(face.id===highlight)for(let c=0;c<3;c++)pixels[at+c]=pixels[at+c]*.6+[231,184,75][c]*.4;
+      },size);
+    });
+  }
+  // Dilate only into empty atlas space. Adjacent editable faces inside a shared
+  // chart protect each other's pixels just like unselected faces elsewhere.
+  const visited=new Uint8Array(owners.length);let frontier=[];
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+    const at=y*size+x;if(!changed.has(owners[at]))continue;
+    if((x>0&&!owners[at-1])||(x<size-1&&!owners[at+1])||(y>0&&!owners[at-size])||(y<size-1&&!owners[at+size]))frontier.push(at);
+  }
+  for(let d=0;d<Math.ceil(house.gutter??3)&&frontier.length;d++){
+    const next=[];
+    for(const at of frontier){
+      const x=at%size,y=Math.floor(at/size);
+      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+        const nx=x+dx,ny=y+dy;if(nx<0||ny<0||nx>=size||ny>=size)continue;
+        const to=ny*size+nx;if(owners[to]||visited[to])continue;
+        visited[to]=1;pixels.copyWithin(to*4,at*4,at*4+4);next.push(to);
+      }
+    }
+    frontier=next;
+  }
+  ctx.putImageData(output,0,0);return atlas;
 }

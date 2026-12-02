@@ -16,7 +16,9 @@ const decoder=await draco.createDecoderModule(),triangles=await buildingSamples(
 const before=prepareHouse(triangles),after=await optimizeHouse(triangles,{progress:console.log});
 const metrics=house=>{const packed=validateAtlasLayout(house);return {triangles:house.mesh.length,coverage:packed.coverage,faces:house.faces.length};};
 const walls=after.faces.filter(f=>f.priority==='wall'&&f.area>100).map(f=>{
-  const old=before.faces.find(p=>faceSignature(before,p)===faceSignature(after,f)),m=f.atlasTransform,density=Math.sqrt(Math.abs(m[0]*m[4]-m[1]*m[3])),oldDensity=Math.sqrt(old.rect.w*old.rect.h/(old.width*old.height));
+  const old=before.faces.find(p=>faceSignature(before,p)===faceSignature(after,f));
+  const area=t=>Math.abs((t[1][0]-t[0][0])*(t[2][1]-t[0][1])-(t[1][1]-t[0][1])*(t[2][0]-t[0][0]))/2;
+  const density=Math.sqrt(f.atlasTriangles.reduce((sum,t)=>sum+area(t),0)/f.points.reduce((sum,t)=>sum+area(t),0)),oldDensity=Math.sqrt(old.rect.w*old.rect.h/(old.width*old.height));
   return {face:f.id,before:[Math.round(old.width*oldDensity),Math.round(old.height*oldDensity)],after:[Math.round(f.width*density),Math.round(f.height*density)],pixelAreaGain:+(density**2/oldDensity**2).toFixed(2)};
 });
 const report={building:'Ritterhaus Uerikon',source:url,before:metrics(before),after:{...metrics(after),...after.optimization},walls};

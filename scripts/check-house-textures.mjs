@@ -3,6 +3,9 @@ import {chromium} from 'playwright';
 import {spawn} from 'node:child_process';
 import {mkdir,writeFile} from 'node:fs/promises';
 import path from 'node:path';
+import {optimizeHouse} from '../lib/house-optimize.mjs';
+import {compactHouse} from '../public/house-layout.js';
+import {curvedHouse} from './fixtures/curved-house.mjs';
 
 const port=process.env.TEST_PORT||'3042',base=`http://127.0.0.1:${port}`,directory=path.resolve('.local/house-test-'+Date.now()),ownerKey='browser-test-owner-key';
 await mkdir(directory,{recursive:true});let server,browser,logs='';const errors=[],uploads=[];
@@ -27,20 +30,48 @@ async function loadPhoto(page,color='#cc481e'){
   await page.setInputFiles('#photo',{name:'facade.png',mimeType:'image/png',buffer:Buffer.from(data,'base64')});
   await page.waitForFunction(()=>!document.getElementById('set').disabled);
 }
-async function clickFace(page,id){
+const facePoint=(page,id)=>page.evaluate(id=>{
+  const s=window.houseWorkshop.state,f=s.house.faces.find(f=>f.id===id),t=s.house.mesh[f.members[0]].points,v=window.houseWorkshop.viewer;
+  const p=[0,1,2].map(i=>s.house.origin[i]+t.reduce((sum,p)=>sum+p[i],0)/3),q=Cesium.SceneTransforms.worldToWindowCoordinates(v.scene,new Cesium.Cartesian3(...p)),r=v.canvas.getBoundingClientRect();return {x:r.left+q.x,y:r.top+q.y};
+},id);
+async function clickFace(page,id,add=false){
   const cameraPose=()=>page.evaluate(()=>{const c=window.houseWorkshop.viewer.camera;return [c.positionWC,c.directionWC,c.upWC].flatMap(p=>[p.x,p.y,p.z]);});
   const beforeCamera=await cameraPose();
   const point=await page.evaluate(id=>{const s=window.houseWorkshop.state,f=s.house.faces.find(f=>f.id===id),t=s.house.mesh[f.members[0]].points,v=window.houseWorkshop.viewer;
     const p=[0,1,2].map(i=>s.house.origin[i]+t.reduce((sum,p)=>sum+p[i],0)/3),q=Cesium.SceneTransforms.worldToWindowCoordinates(v.scene,new Cesium.Cartesian3(...p)),r=v.canvas.getBoundingClientRect();return {x:r.left+q.x,y:r.top+q.y};},id);
-  await page.mouse.click(point.x,point.y);await page.waitForFunction(id=>window.houseWorkshop.state.faceId===id,id);
+  if(add)await page.keyboard.down('Shift');
+  try{await page.mouse.click(point.x,point.y);}finally{if(add)await page.keyboard.up('Shift');}
+  await page.waitForFunction(id=>window.houseWorkshop.state.faceId===id,id);
   const afterCamera=await cameraPose();beforeCamera.forEach((v,i)=>assert.ok(Math.abs(v-afterCamera[i])<1e-8,'Selecting a face never changes the left camera or zoom'));
   const scaleCheck=await page.evaluate(async()=>{
     const s=window.houseWorkshop.state,c=document.getElementById('alignment'),{projectHouse,projectedFaceFrame}=await import('/house-projection.js'),camera=window.houseWorkshop.viewer.camera,xyz=p=>[p.x,p.y,p.z];
     const projection=projectHouse(s.house,{position:xyz(camera.positionWC).map((v,i)=>v-s.house.origin[i]),direction:xyz(camera.directionWC),up:xyz(camera.upWC)});
-    const frame=projectedFaceFrame(s.house,s.house.faces.find(f=>f.id===s.faceId),projection),scale=Math.min((c.width-60)*.76/projection.bounds[2],(c.height-60)*.76/projection.bounds[3]);
-    return {actual:s.handles.map(([x,y])=>[x*s.view.scale+s.view.x,y*s.view.scale+s.view.y]),expected:frame.map(([x,y])=>[c.width/2+(x-.5)*projection.bounds[2]*scale,c.height/2+(y-.5)*projection.bounds[3]*scale])};
+    const frame=[[0,0],[1,0],[1,1],[0,1]],scale=window.houseWorkshop.viewer.canvas.clientHeight/(2*Math.tan(camera.frustum.fovy/2)),rect=c.getBoundingClientRect();
+    return {actual:s.handles.map(([x,y])=>[x*s.view.scale+s.view.x,y*s.view.scale+s.view.y]),expected:frame.map(([x,y])=>[c.width/2+(x-.5)*projection.bounds[2]*scale*c.width/rect.width,c.height/2+(y-.5)*projection.bounds[3]*scale*c.height/rect.height])};
   });
-  scaleCheck.expected.forEach((p,i)=>p.forEach((v,j)=>assert.ok(Math.abs(v-scaleCheck.actual[i][j])<1e-6,'Selected face retains its size and position within the full-house projection')));
+  if(!add)scaleCheck.expected.forEach((p,i)=>p.forEach((v,j)=>assert.ok(Math.abs(v-scaleCheck.actual[i][j])<1e-6,'Handles frame the entire projected mesh')));
+}
+async function matchingMeshSize(page,label){
+  const sizes=await page.evaluate(()=>{
+    const s=window.houseWorkshop.state,v=window.houseWorkshop.viewer,c=document.getElementById('alignment'),r=c.getBoundingClientRect();
+    const points=s.house.mesh.flatMap(t=>t.points.map(p=>Cesium.SceneTransforms.worldToWindowCoordinates(v.scene,new Cesium.Cartesian3(...p.map((n,i)=>n+s.house.origin[i])))));
+    const left=[Math.max(...points.map(p=>p.x))-Math.min(...points.map(p=>p.x)),Math.max(...points.map(p=>p.y))-Math.min(...points.map(p=>p.y))];
+    const handles=s.handles.map(([x,y])=>[(x*s.view.scale+s.view.x)*r.width/c.width,(y*s.view.scale+s.view.y)*r.height/c.height]);
+    return {left,right:[handles[1][0]-handles[0][0],handles[3][1]-handles[0][1]]};
+  });
+  sizes.left.forEach((v,i)=>assert.ok(Math.abs(v-sizes.right[i])<1,`${label}: right mesh dimension ${sizes.right[i]} matches left ${v} CSS pixels`));
+}
+async function matchingSelectionHandles(page){
+  const check=await page.evaluate(async()=>{
+    const s=window.houseWorkshop.state,{projectHouse}=await import('/house-projection.js'),{homography,project}=await import('/house-geometry.js'),c=window.houseWorkshop.viewer.camera,xyz=p=>[p.x,p.y,p.z];
+    const p=projectHouse(s.house,{position:xyz(c.positionWC).map((v,i)=>v-s.house.origin[i]),direction:xyz(c.directionWC),up:xyz(c.upWC)});
+    const points=s.house.faces.filter(f=>s.selectedFaces.includes(f.id)).flatMap(f=>f.members.flatMap(i=>p.triangles[i]));
+    if(!points.length)return {actual:s.selectionHandles,expected:[]};
+    const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]),x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys),h=homography([[0,0],[1,0],[1,1],[0,1]],s.handles);
+    return {actual:s.selectionHandles,expected:[[x0,y0],[x1,y0],[x1,y1],[x0,y1]].map(p=>project(h,p))};
+  });
+  assert.equal(check.actual.length,check.expected.length);
+  check.expected.forEach((p,i)=>p.forEach((v,k)=>assert.ok(Math.abs(v-check.actual[i][k])<1e-6,'Displayed handles surround the selection at its existing scale')));
 }
 async function setFace(page){
   const before=await alignment(page),url=page.url(),revision=await page.evaluate(()=>window.houseWorkshop.state.views.textureRevision);
@@ -73,6 +104,19 @@ try{
   assert.equal(await page.locator('#set').isDisabled(),true);assert.equal(await page.locator('#save').isDisabled(),true);
   assert.equal(await page.evaluate(()=>window.houseWorkshop.state.views.selectedFace),initial.face);
   await loadPhoto(page);assert.equal(await page.locator('#save').isDisabled(),true,'A photo alone is not saved until Set');
+  await matchingMeshSize(page,'Initial view');
+  await matchingSelectionHandles(page);
+  const initialAlignment=await alignment(page);
+  await page.click('#select-all');
+  await matchingSelectionHandles(page);
+  assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.selectedFaces),await visible(page),'Select all uses the camera-facing threshold');
+  assert.ok((await visible(page)).length<allFaces.length,'Backfaces are excluded');
+  assert.deepEqual(await alignment(page),initialAlignment,'Selection keeps the full-mesh handles');
+  await page.click('#deselect-all');assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.selectedFaces),[]);
+  await matchingSelectionHandles(page);
+  assert.equal(await page.locator('#set').isDisabled(),true,'An empty selection cannot be Set');
+  assert.deepEqual(await alignment(page),initialAlignment);
+  await clickFace(page,initial.face);
   const frameTest=await page.evaluate(async()=>{const s=window.houseWorkshop.state,{projectedFaceFrame}=await import('/house-projection.js');const camera=window.houseWorkshop.viewer.camera,xyz=p=>[p.x,p.y,p.z],{projectHouse}=await import('/house-projection.js');
     const projection=projectHouse(s.house,{position:xyz(camera.positionWC).map((v,i)=>v-s.house.origin[i]),direction:xyz(camera.directionWC),up:xyz(camera.upWC)}),face=s.house.faces.find(f=>f.id===s.faceId),frame=projectedFaceFrame(s.house,face,projection);
     return {frame,handles:s.handles};});assert.equal(frameTest.frame.length,4);assert.equal(frameTest.handles.length,4);
@@ -81,7 +125,14 @@ try{
   const beforeZoom=await alignment(page);await page.mouse.wheel(0,-70);await page.waitForFunction(s=>window.houseWorkshop.state.view.scale>s,beforeZoom.view.scale);fixed(beforeZoom,await alignment(page));
   const beforeOrbit=await alignment(page),outlineBefore=await page.locator('#alignment').screenshot();
   await page.evaluate(()=>window.houseWorkshop.viewer.camera.rotateRight(.1));await page.waitForTimeout(150);
-  assert.deepEqual(await alignment(page),beforeOrbit,'Camera orbit retains the current handles and photo view');
+  const afterOrbit=await alignment(page);
+  assert.deepEqual(afterOrbit.view,beforeOrbit.view,'Camera orbit preserves the photo pan and zoom');
+  await matchingMeshSize(page,'Camera orbit');
+  await page.evaluate(()=>window.houseWorkshop.viewer.camera.zoomIn(3));await page.waitForTimeout(150);
+  await matchingMeshSize(page,'Camera zoom');
+  await page.focus('#view-divider');await page.keyboard.press('ArrowRight');await page.waitForTimeout(150);
+  await matchingMeshSize(page,'Unequal panes');
+  await page.keyboard.press('Home');await page.waitForTimeout(150);await matchingMeshSize(page,'Restored panes');
   assert.ok(!outlineBefore.equals(await page.locator('#alignment').screenshot()),'The projected face follows the camera');
   const first=await page.evaluate(()=>window.houseWorkshop.state.faceId),other=allFaces.filter(f=>f!==first),beforeOthers=await samples(page,'opening',other),openingFirst=await samples(page,'opening',[first]);
   await setFace(page);assert.equal(uploads.length,0,'Set never uploads');assert.equal(await record(id),null,'Set does not create a persisted texture');
@@ -136,6 +187,101 @@ try{
   await owner.evaluate(()=>document.getElementById('review-dialog').showModal());await owner.click('#inspect-draft');await owner.waitForFunction(()=>window.houseWorkshop.state.record.slot==='draft'&&!document.getElementById('review-dialog').open);
   await owner.evaluate(()=>document.getElementById('review-dialog').showModal());await owner.click('#discard');await owner.waitForFunction(atlas=>!window.houseWorkshop.state.record.pendingReview&&document.getElementById('atlas-preview').getAttribute('src')===atlas,approved.atlas);
   assert.equal((await record(id)).atlas,approved.atlas);
+  const multi=await openEditor(context,id);await loadPhoto(multi,'#c77235');
+  const firstMulti=await multi.evaluate(()=>window.houseWorkshop.state.faceId),secondMulti=(await visible(multi)).find(f=>f!==firstMulti);
+  const beforeAdd=await alignment(multi);await clickFace(multi,secondMulti,true);
+  assert.deepEqual(await multi.evaluate(()=>window.houseWorkshop.state.selectedFaces),[firstMulti,secondMulti],'Shift-click adds a face');
+  assert.deepEqual(await alignment(multi),beforeAdd,'Adding a face preserves the shared transform');
+  const untouched=allFaces.filter(f=>![firstMulti,secondMulti].includes(f)),beforeMulti=await samples(multi,'opening',untouched);
+  await setFace(multi);assert.deepEqual(await multi.evaluate(()=>window.houseWorkshop.state.stagedFaces),[firstMulti,secondMulti]);
+  assert.deepEqual(await samples(multi,'working',untouched),beforeMulti,'Multi-face Set preserves unselected pixels');
+  await multi.click('#select-all');await setFace(multi);
+  assert.deepEqual([...await multi.evaluate(()=>window.houseWorkshop.state.stagedFaces)].sort(),[...await visible(multi)].sort());
+  await multi.screenshot({path:path.join(directory,'multi-face-set.png')});
+  const multiSaves=uploads.length;await multi.click('#back-to-flytastic');await multi.waitForURL(base+'/?texture-test-return=1');assert.equal(uploads.length,multiSaves);
+  const curved=curvedHouse(),curvedLayout=compactHouse(await optimizeHouse(curved,{budgetMs:0}));
+  const curvedCheck=await owner.evaluate(async({triangles,layout})=>{
+    const {expandHouse}=await import('/house-layout.js'),{bakeAtlas}=await import('/house-atlas.js');
+    const {projectHouse,projectedEdits,facingFaces}=await import('/house-projection.js');
+    const house=expandHouse(layout,triangles),projection=projectHouse(house,{position:[30,30,20],direction:[-42,-30,-20],up:[1,0,0]});
+    const base=await bakeAtlas(house,{}),photo=document.createElement('canvas');photo.width=photo.height=512;const pc=photo.getContext('2d');pc.fillStyle='rgb(20,160,210)';pc.fillRect(0,0,512,512);
+    const candidate=facingFaces(house,projection).find(f=>f.members.length===2),edits=projectedEdits(house,projection,[[0,0],[512,0],[512,512],[0,512]],photo.toDataURL(),512,[candidate.id]);
+    const sample=(canvas,face)=>{const t=face.atlasTriangles[0],p=t[0].map((_,k)=>Math.floor(t.reduce((sum,p)=>sum+p[k],0)/3));return [...canvas.getContext('2d').getImageData(...p,1,1).data];};
+    const originals=house.faces.map(f=>sample(base,f));
+    const edited=await bakeAtlas(house,edits,undefined,base);
+    const selected=sample(edited,candidate),others=house.faces.every((f,i)=>f.id===candidate.id||JSON.stringify(sample(edited,f))===JSON.stringify(originals[i]));
+    const chart=house.uvCharts[candidate.members[0]],chartFaces=house.faces.filter(f=>f.members.some(i=>house.uvCharts[i]===chart)).length;
+    return {selected,others,chartFaces,faces:house.faces.length,charts:new Set(house.uvCharts).size};
+  },{triangles:curved,layout:curvedLayout});
+  assert.deepEqual(curvedCheck.selected,[20,160,210,255],'Photo projection reaches a curved surface in the shared chart');
+  assert.equal(curvedCheck.others,true,'Setting a face preserves every other face, including neighbours sharing its chart');
+  assert.ok(curvedCheck.chartFaces>1);assert.ok(curvedCheck.faces>800);assert.ok(curvedCheck.charts<20);
+  console.log('Curved building check passed: '+JSON.stringify(curvedCheck));
+  const brush=await openEditor(context,id);await loadPhoto(brush);
+  const brushIds=(await visible(brush)).slice(0,2),brushPoints=await Promise.all(brushIds.map(id=>facePoint(brush,id)));
+  const radiusCase=await brush.evaluate(async([a,b])=>{
+    const {pickFace,sub}=await import('/house-geometry.js'),s=window.houseWorkshop.state,v=window.houseWorkshop.viewer,r=v.canvas.getBoundingClientRect();
+    const pick=p=>{const ray=v.camera.getPickRay(new Cesium.Cartesian2(p.x-r.left,p.y-r.top));return pickFace(s.house,sub([ray.origin.x,ray.origin.y,ray.origin.z],s.house.origin),[ray.direction.x,ray.direction.y,ray.direction.z]);};
+    const length=Math.hypot(b.x-a.x,b.y-a.y),step=1/length,point=t=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t});
+    let previous=pick(a);
+    for(let t=step;t<1;t+=step){const current=pick(point(t));if(current&&previous&&current!==previous){const center=point(Math.max(0,t-8/length)),near=point(Math.min(1,t+5/length)),centerFace=pick(center),nearFace=pick(near);if(centerFace&&nearFace&&centerFace!==nearFace)return {center,centerFace,nearFace};}previous=current;}
+  },brushPoints);
+  assert.ok(radiusCase,'Find two visible faces within the brush radius');await brush.click('#deselect-all');
+  await brush.mouse.move(radiusCase.center.x,radiusCase.center.y);await brush.keyboard.down('Shift');
+  assert.equal(await brush.locator('#selection-brush').isVisible(),true,'Shift shows the circular brush');
+  assert.equal(Math.round((await brush.locator('#selection-brush').boundingBox()).width),40,'The ring shows the 20 CSS-pixel radius');
+  await brush.mouse.down();await brush.mouse.up();await brush.keyboard.up('Shift');
+  let radiusSelected=await brush.evaluate(()=>window.houseWorkshop.state.selectedFaces);
+  assert.ok(radiusSelected.includes(radiusCase.centerFace)&&radiusSelected.includes(radiusCase.nearFace),'Radius selects a neighbouring face without moving the pointer onto it');
+  assert.equal(await brush.locator('#selection-brush').isVisible(),false,'Releasing Shift hides the ring');
+  await brush.keyboard.down('Shift');await brush.mouse.down();await brush.mouse.up();await brush.keyboard.up('Shift');
+  radiusSelected=await brush.evaluate(()=>window.houseWorkshop.state.selectedFaces);
+  assert.ok(!radiusSelected.includes(radiusCase.centerFace)&&!radiusSelected.includes(radiusCase.nearFace),'Radius deselection uses the first face state');
+  if(await brush.locator('#deselect-all').isEnabled())await brush.click('#deselect-all');
+  await brush.mouse.click(brushPoints[0].x,brushPoints[0].y);
+  assert.deepEqual(await brush.evaluate(()=>window.houseWorkshop.state.selectedFaces),[brushIds[0]]);
+  const beforeToggle=await alignment(brush);
+  await brush.mouse.click(brushPoints[0].x,brushPoints[0].y);
+  assert.deepEqual(await brush.evaluate(()=>window.houseWorkshop.state.selectedFaces),[],'Clicking a selected face deselects it');
+  assert.deepEqual(await alignment(brush),beforeToggle,'Deselecting a face keeps alignment');
+  const brushPose=()=>brush.evaluate(()=>{const c=window.houseWorkshop.viewer.camera;return [c.positionWC,c.directionWC,c.upWC].flatMap(p=>[p.x,p.y,p.z]);});
+  const beforeBrushPose=await brushPose(),beforeBrush=await alignment(brush);
+  async function stroke(){
+    await brush.keyboard.down('Shift');await brush.mouse.move(brushPoints[0].x,brushPoints[0].y);await brush.mouse.down();
+    assert.equal(await brush.evaluate(()=>window.houseWorkshop.viewer.scene.screenSpaceCameraController.enableInputs),false,'Brushing disables camera controls');
+    for(const p of [brushPoints[1],brushPoints[0],brushPoints[1]])await brush.mouse.move(p.x,p.y,{steps:5});
+    await brush.mouse.up();await brush.keyboard.up('Shift');
+    assert.equal(await brush.evaluate(()=>window.houseWorkshop.viewer.scene.screenSpaceCameraController.enableInputs),true,'Finishing a brush restores camera controls');
+  }
+  await stroke();
+  await matchingSelectionHandles(brush);
+  let brushed=await brush.evaluate(()=>window.houseWorkshop.state.selectedFaces);
+  assert.ok(brushIds.every(id=>brushed.includes(id)),'An unselected first face paints selection, including on revisits');
+  assert.deepEqual(await alignment(brush),beforeBrush);
+  const unchangedBrushCamera=async()=>{const after=await brushPose();beforeBrushPose.forEach((v,i)=>assert.ok(Math.abs(v-after[i])<1e-8,'Selection brushing never moves the camera'));};
+  await unchangedBrushCamera();
+  await brush.mouse.click(brushPoints[0].x,brushPoints[0].y);
+  brushed=await brush.evaluate(()=>window.houseWorkshop.state.selectedFaces);
+  assert.ok(!brushed.includes(brushIds[0])&&brushed.includes(brushIds[1]),'Toggling one face off preserves the rest of the selection');
+  await brush.keyboard.down('Shift');await brush.mouse.click(brushPoints[0].x,brushPoints[0].y);await brush.keyboard.up('Shift');
+  assert.ok((await brush.evaluate(()=>window.houseWorkshop.state.selectedFaces)).includes(brushIds[0]),'Shift-click adds an unselected face without a second toggle on release');
+  await stroke();brushed=await brush.evaluate(()=>window.houseWorkshop.state.selectedFaces);
+  assert.ok(brushIds.every(id=>!brushed.includes(id)),'A selected first face paints deselection, including on revisits');
+  assert.deepEqual(await alignment(brush),beforeBrush);await unchangedBrushCamera();
+  await matchingSelectionHandles(brush);
+  await brush.keyboard.down('Shift');await brush.mouse.click(brushPoints[0].x,brushPoints[0].y);await brush.keyboard.up('Shift');
+  await matchingSelectionHandles(brush);
+  const handlePositions=()=>brush.evaluate(()=>{
+    const s=window.houseWorkshop.state,c=document.getElementById('alignment'),r=c.getBoundingClientRect();
+    return s.selectionHandles.map(([x,y])=>({x:r.left+(x*s.view.scale+s.view.x)*r.width/c.width,y:r.top+(y*s.view.scale+s.view.y)*r.height/c.height}));
+  });
+  const beforeHandleDrag=await handlePositions();await brush.mouse.move(beforeHandleDrag[0].x,beforeHandleDrag[0].y);await brush.mouse.down();
+  await brush.mouse.move(beforeHandleDrag[0].x+8,beforeHandleDrag[0].y+3,{steps:4});await brush.mouse.up();
+  const afterHandleDrag=await handlePositions();
+  assert.ok(Math.abs(afterHandleDrag[0].x-beforeHandleDrag[0].x-8)<1);assert.ok(Math.abs(afterHandleDrag[0].y-beforeHandleDrag[0].y-3)<1);
+  for(let i=1;i<4;i++){assert.ok(Math.abs(afterHandleDrag[i].x-beforeHandleDrag[i].x)<1);assert.ok(Math.abs(afterHandleDrag[i].y-beforeHandleDrag[i].y)<1);}
+  await matchingSelectionHandles(brush);await unchangedBrushCamera();
+  await brush.screenshot({path:path.join(directory,'selection-brush.png')});await brush.close();
   for(const upload of uploads){assert.ok(upload.faces.length>=1);assert.equal(upload.image,undefined);assert.equal(upload.handles,undefined);assert.equal(upload.house.mesh,undefined);}
   assert.deepEqual(errors,[]);await writeFile(path.join(directory,'report.json'),JSON.stringify({passed:true,checks:['orange face selection in both panes','face-sized handles','fixed outline during photo navigation','camera projection','Set changes one face locally','multiple Set and replacement','Save commits staged faces and exits','Verwerfen restores cached atlas without writes','stale save protection','approved fallback','owner comparison and discard','mobile layouts and pinch'],errors},null,2));
   console.log('Selected-face Set/save/cancel workflow passed. Artifacts: '+directory);

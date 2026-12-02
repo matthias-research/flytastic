@@ -1,6 +1,8 @@
 // Geometry and projective math shared by the editor, viewer, and tests.
 export const SIZE=4096;
 export const PACK_SIZE=1024;
+export const MAX_FACES=50000;
+export const ATLAS_ALGORITHM='xatlas-0.2.0-weighted';
 export const sub=(a,b)=>a.map((v,i)=>v-b[i]);
 export const dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
 export const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
@@ -22,22 +24,48 @@ export function faceBasis(normal,position) {
 
 // Face/photo coordinates remain upright even when an island is rotated in the atlas.
 export function faceToAtlas(face,p) {
+  if(face.atlasTriangles)return mapTrianglePoint(face.points,face.atlasTriangles,p);
   if(face.atlasTransform){const [a,b,c,d,e,f]=face.atlasTransform;return [a*p[0]+b*p[1]+c,d*p[0]+e*p[1]+f];}
   let u=p[0]/face.width,v=p[1]/face.height;const r=face.rect;
   if(r.rotation===90)[u,v]=[1-v,u];
   return [r.x+u*r.w,r.y+v*r.h];
 }
 export function atlasToFace(face,p) {
+  if(face.atlasTriangles)return mapTrianglePoint(face.atlasTriangles,face.points,p);
   if(face.atlasTransform){const [a,b,c,d,e,f]=face.atlasTransform,det=a*e-b*d,x=p[0]-c,y=p[1]-f;return [(e*x-b*y)/det,(-d*x+a*y)/det];}
   const r=face.rect;let u=(p[0]-r.x)/r.w,v=(p[1]-r.y)/r.h;
   if(r.rotation===90)[u,v]=[v,1-u];
   return [u*face.width,v*face.height];
 }
 
-export function prepareHouse(triangles,size=SIZE) {
+export function barycentric(triangle,[x,y]) {
+  const [a,b,c]=triangle,det=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);
+  if(Math.abs(det)<1e-15)return undefined;
+  const u=((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/det,v=((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/det;
+  return [u,v,1-u-v];
+}
+export const interpolateTriangle=(triangle,weights)=>triangle[0].map((_,k)=>triangle.reduce((sum,p,i)=>sum+p[k]*weights[i],0));
+function mapTrianglePoint(from,to,p) {
+  let best,score=-Infinity;
+  for(let i=0;i<from.length;i++){
+    const weights=barycentric(from[i],p);if(!weights)continue;
+    const inside=Math.min(...weights);if(inside>score){score=inside;best=interpolateTriangle(to[i],weights);}if(inside>=-1e-8)return best;
+  }
+  if(!best)throw Error('Degenerate UV surface.');return best;
+}
+
+// Bind editable faces to an independent, indexed UV mesh. A cut may duplicate
+// a UV vertex without duplicating the selectable face or source geometry.
+export function bindAtlasTriangles(house) {
+  if(house.uvs)for(const face of house.faces)face.atlasTriangles=face.members.map(i=>house.uvIndices[i].map(index=>house.uvs[index]));
+  return house;
+}
+
+export function prepareHouse(triangles,size=SIZE,{pack:packFaces=true}={}) {
   if(!triangles.length||triangles.length>50000)throw Error('Building is empty or too complex (50,000 triangles maximum).');
   const origin=triangles[0].points[0];
   const mesh=triangles.map(t=>({...t,points:t.points.map(p=>sub(p,origin))})).filter(t=>Math.hypot(...cross(sub(t.points[1],t.points[0]),sub(t.points[2],t.points[0])))>1e-5);
+  if(!mesh.length)throw Error('Building has no non-degenerate triangles.');
   const boundsLow=[Infinity,Infinity,Infinity],boundsHigh=[-Infinity,-Infinity,-Infinity];
   for(const t of mesh)for(const p of t.points)p.forEach((v,i)=>{boundsLow[i]=Math.min(boundsLow[i],v);boundsHigh[i]=Math.max(boundsHigh[i],v);});
   const basisOrigin=origin.map((v,i)=>v+(boundsLow[i]+boundsHigh[i])/2);
@@ -70,7 +98,8 @@ export function prepareHouse(triangles,size=SIZE) {
     faces.push({id:`f${faces.length}`,members,points,width:Math.max(.01,maxX-minX),height:Math.max(.01,maxY-minY),
       boundary:[...counts.values()].filter(e=>e.count===1).map(e=>({points:e.points,world:e.world})),color:seed.color});
   });
-  if(faces.length>800)throw Error('Building has too many planar faces for this first version (800 maximum).');
+  if(faces.length>(packFaces?800:MAX_FACES))throw Error(`Building has too many planar faces (${packFaces?800:MAX_FACES} maximum).`);
+  if(!packFaces)return {version:4,size,gutter:3,origin,mesh,faces};
   const ordered=[...faces].sort((a,b)=>b.height-a.height||b.width-a.width),padding=6;
   function pack(scale,save=false) {
     let x=0,y=0,row=0;
@@ -94,8 +123,9 @@ export function prepareHouse(triangles,size=SIZE) {
 export function resizeHouse(house,size=SIZE) {
   if(house.size===size)return house;
   const scale=size/house.size,next=structuredClone(house);next.size=size;next.gutter=(house.gutter??(house.version>=3?3:4))*scale;
+  if(next.uvs)next.uvs=next.uvs.map(p=>p.map(v=>v*scale));
   for(const f of next.faces){for(const key of ['x','y','w','h'])f.rect[key]*=scale;if(f.atlasTransform)f.atlasTransform=f.atlasTransform.map(v=>v*scale);}
-  return next;
+  return next.compact?next:bindAtlasTriangles(next);
 }
 
 export function uprightHouse(previous) {
@@ -195,7 +225,7 @@ export function houseGltf(house,image,{previewFaceIds=false}={}) {
     const points=house.mesh[index].points,n=unit(cross(sub(points[1],points[0]),sub(points[2],points[0])));
     points.forEach((p,j)=>{
       positions.push(...p);normals.push(...n);if(previewFaceIds)faceIds.push(faceIndex);p.forEach((v,k)=>{min[k]=Math.min(min[k],v);max[k]=Math.max(max[k],v);});
-      const q=faceToAtlas(face,face.points[i][j]);uv.push(q[0]/house.size,q[1]/house.size);
+      const q=face.atlasTriangles?.[i][j]||faceToAtlas(face,face.points[i][j]);uv.push(q[0]/house.size,q[1]/house.size);
     });
   });
   const arrays=[new Float32Array(positions),new Float32Array(uv),new Float32Array(normals),...(previewFaceIds?[new Float32Array(faceIds)]:[])],length=arrays.reduce((n,a)=>n+a.byteLength,0),bytes=new Uint8Array(length);

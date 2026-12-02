@@ -6,6 +6,8 @@ import {chromium} from 'playwright';
 import {prepareHouse} from '../public/house-geometry.js';
 import {compactHouse} from '../public/house-layout.js';
 import {sourceKey} from '../public/house-source.js';
+import {optimizeHouse} from '../lib/house-optimize.mjs';
+import {curvedHouse} from './fixtures/curved-house.mjs';
 
 const ownerKey='cloudflare-test-owner-key';
 const harness=createTestHarness({workers:[{configPath:'wrangler.jsonc',secrets:{OWNER_KEY:ownerKey,SESSION_SECRET:'cloudflare-test-session-secret'}}]});
@@ -53,6 +55,16 @@ try {
   const images=await env.DATA.list({prefix:'textures/assets/'});assert.equal(images.objects.length,1,'Only the approved fallback remains after discard');
   console.log('Cloudflare workflow passed: guest sessions, layout validation, R2 saves, approval/discard, conflict checks, CSRF rejection, and persistence after eviction.');
 
+  const complexSource={...source,feature:2},complexTriangles=curvedHouse(),complexHouse=compactHouse(await optimizeHouse(complexTriangles,{budgetMs:0}));
+  const complexId=createHash('sha256').update(sourceKey(complexSource)).digest('hex');
+  const prepared=await send('/prepare',{source:complexSource,triangles:complexTriangles,house:complexHouse});assert.equal(prepared.status,200,JSON.stringify(prepared.body));
+  const complexSaved=await send(`/${complexId}/save`,{source:complexSource,house:complexHouse,faces:complexHouse.faces.map(f=>f.id),baseRevision:0,atlas:'data:image/jpeg;base64,'+jpeg(4).toString('base64')});
+  assert.equal(complexSaved.status,200,JSON.stringify(complexSaved.body));
+  await worker.evictDurableObject('TEXTURES',{name:'main'});
+  const complexReloaded=await send(`/${complexId}`);assert.equal(complexReloaded.status,200);assert.deepEqual(complexReloaded.body.house.uvIndices,complexHouse.uvIndices);assert.equal(complexReloaded.body.house.faces.length,2346);
+  assert.equal((await harness.fetch(new URL(complexReloaded.body.atlas,url))).status,200);
+  console.log(`Complex Cloudflare layout passed: ${complexHouse.triangles.length} triangles, ${complexHouse.faces.length} editable faces, ${new Set(complexHouse.uvCharts).size} shared charts, saved and reloaded after eviction.`);
+
   const catalog=JSON.parse(await readFile('.cloudflare/catalog.json','utf8')),pack=catalog.find(p=>p.id==='I');
   await env.DATA.put('original/'+pack.name+'/0',await readFile('models/original/GEODAT/'+pack.name));
   const [x,y]=pack.tiles[0],tile=await harness.fetch(new URL(`/api/tile/I/${x}/${y}`,url));
@@ -66,7 +78,7 @@ try {
   try{await page.waitForFunction(()=>window.houseWorkshop?.state.views.modelReady,null,{timeout:60000});}
   catch(error){console.error('Editor status:',await page.locator('#status').textContent(),'Browser errors:',errors);throw error;}
   assert.equal(await page.locator('#faces option').count(),6);
-  assert.equal(await page.evaluate(()=>window.houseWorkshop.state.house.version),3);
+  assert.equal(await page.evaluate(()=>window.houseWorkshop.state.house.version),4);
   assert.ok((await page.evaluate(()=>window.houseWorkshop.state.house.optimization.coverage))>.3);
   assert.deepEqual(errors,[]);
   console.log('Hosted editor browser check passed: browser worker prepared a high-quality six-face layout and rendered its preview.');

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {prepareHouse,faceToAtlas,resizeHouse,houseGltf} from '../public/house-geometry.js';
+import {prepareHouse,faceToAtlas,resizeHouse,houseGltf,bindAtlasTriangles} from '../public/house-geometry.js';
 import {compactHouse,expandHouse} from '../public/house-layout.js';
 import {validateAtlasLayout} from '../public/house-atlas-layout.js';
 
@@ -24,4 +24,18 @@ test('subpixel packing tolerances remain unchanged when scaling a layout to 4K',
   const house=prepareHouse([{points:[[0,0,0],[.1,0,0],[0,.1,0]],color:[.6,.6,.6]}],1024);
   house.faces[0].atlasTransform=[100,0,100,0,110,100];
   assert.equal(validateAtlasLayout(resizeHouse(house)).coverage,validateAtlasLayout(house).coverage);
+});
+
+test('UV cuts inside a selectable face survive compact storage, scaling and model export',()=>{
+  const triangles=[[[6378137,0,0],[6378137,2,0],[6378137,2,2]],[[6378137,0,0],[6378137,2,2],[6378137,0,2]]].map(points=>({points,color:[.6,.6,.6]}));
+  const house=prepareHouse(triangles,1024,{pack:false});
+  house.uvs=[[10,10],[80,10],[80,80],[130,10],[200,80],[130,80]];house.uvIndices=[[0,1,2],[3,4,5]];house.uvCharts=[0,1];
+  house.faces[0].rect={x:10,y:10,w:190,h:70};bindAtlasTriangles(house);
+  assert.equal(house.faces.length,1);assert.ok(validateAtlasLayout(house,{gutter:3}).coverage>0);
+  const next=resizeHouse(house),layout=compactHouse(next),expanded=expandHouse(layout,triangles),model=houseGltf(expanded,'test.jpg');
+  const bytes=Buffer.from(model.buffers[0].uri.split(',')[1],'base64'),view=model.bufferViews[1],uv=Array.from({length:12},(_,i)=>bytes.readFloatLE(view.byteOffset+i*4));
+  const expected=house.uvIndices.flatMap(t=>t.flatMap(i=>house.uvs[i].map(v=>v/1024)));
+  uv.forEach((v,i)=>assert.ok(Math.abs(v-expected[i])<1e-7));
+  assert.notDeepEqual(uv.slice(0,2),uv.slice(6,8),'One world vertex has separate coordinates on the two sides of a cut');
+  assert.equal(expanded.faces.length,1);assert.deepEqual(expanded.uvCharts,[0,1]);
 });
