@@ -13,7 +13,7 @@ const publicRoot=new URL('./public/',import.meta.url),cesiumRoot=fileURLToPath(n
 const files=new Map([['/','index.html']]);
 files.set('/vendor-modules.js','vendor-modules.js');
 for(const name of ['mobile-fullscreen.js','mobile-fullscreen.css'])files.set(`/${name}`,name);
-for(const name of ['house-optimize.js','house-prepare-worker.js'])files.set(`/${name}`,name);
+for(const name of ['house-optimize.js','house-prepare-worker.js','house-projection.js'])files.set(`/${name}`,name);
 const houseStore=createHouseStore(process.env.FLYTASTIC_TEXTURES||fileURLToPath(new URL('./.local/house-textures/',import.meta.url)));
 for(const name of ['house-editor.html','house-editor.css','house-editor.js','house-geometry.js','house-atlas.js','house-textures.js','house-views.js','house-source.js','house-atlas-layout.js','house-layout.js','house-building.js'])files.set(`/${name}`,name);
 for(const name of ['app.js','models.js','terrain.js','geometry-worker.js','lod.js','math.js','camera-state.js','flight.js','flight-controls.js','frame-metrics.js','flight-terrain.js','swiss-coordinates.js','quantized-mesh.js','surface-heights.js','surface-stream.js','surface-tile.js','surface-worker.js','surface-provider.js','renderers/flytastic.js','renderers/cesium.js','style.css'])files.set(`/${name}`,name);

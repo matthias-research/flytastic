@@ -27,12 +27,12 @@ try {
   const models=await(await harness.fetch(new URL('/api/models',url))).json();assert.ok(models.every(model=>model.available));
   const session=await send('/session');assert.equal(session.status,200);assert.equal(session.body.preparation,'browser');assert.match(session.cookie,/HttpOnly; Secure; SameSite=Lax/);
   const source={tile:{url:'https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/v1/20260520/demo.b3dm',frame:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],upAxis:'Z'},part:0,feature:1};
-  const triangles=[{points:[[0,0,0],[3,0,0],[0,4,0]],color:[.6,.6,.6]}],house=compactHouse(prepareHouse(triangles));
+  const triangles=[{points:[[0,0,0],[3,0,0],[0,4,0]],color:[.6,.6,.6]},{points:[[0,0,2],[3,0,2],[0,4,2]],color:[.6,.6,.6]}],house=compactHouse(prepareHouse(triangles));
   const id=createHash('sha256').update(sourceKey(source)).digest('hex');
   assert.equal((await send('/prepare',{source})).body.requiresPreparation,true);
   assert.equal((await send('/prepare',{source,triangles,house})).status,200);
   const jpeg=marker=>Buffer.from([255,216,255,192,0,17,8,16,0,16,0,3,1,17,0,2,17,0,3,17,0,255,217,marker]);
-  const save=(baseRevision,marker,options)=>send(`/${id}/save`,{source,house,face:'f0',baseRevision,atlas:'data:image/jpeg;base64,'+jpeg(marker).toString('base64')},options);
+  const save=(baseRevision,marker,options)=>send(`/${id}/save`,{source,house,faces:house.faces.map(f=>f.id),baseRevision,atlas:'data:image/jpeg;base64,'+jpeg(marker).toString('base64')},options);
   let saved=await save(0,1);assert.equal(saved.status,200,JSON.stringify(saved.body));
   assert.equal((await send(`/${id}/publish`,{revision:1,baseRevision:1})).status,403);
   assert.equal((await send('/owner/login',{key:'wrong'})).status,401);

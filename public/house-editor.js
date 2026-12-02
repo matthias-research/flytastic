@@ -1,6 +1,7 @@
-import {frameCorners,homography,project,pickFace,sub,remapFaceEdits,faceToAtlas,faceSignature,faceBoundaryEdges} from './house-geometry.js';
+import {frameCorners,homography,project,remapFaceEdits,faceToAtlas,faceSignature,pickFace,sub} from './house-geometry.js';
 import {bakeAtlas,readImage} from './house-atlas.js';
 import {createHouseViews} from './house-views.js';
+import {PHOTO_FRAME,projectedEdits,projectedFaceFrame,facingFaces,visibleProjectedEdges,drawVisibleEdges} from './house-projection.js';
 import {sourceKey} from './house-source.js';
 import {compactHouse,expandHouse} from './house-layout.js';
 import {extractBuilding,demoTriangles} from './house-building.js';
@@ -11,10 +12,11 @@ let source,id,house,record,user,faceId,image,imageUrl,handles,dirty=false,busy=f
 let view={scale:1,x:0,y:0},drag;
 let launchView;
 let photoLoad=0,loadingPhoto=false,baseline=0;
-let photoSession=0,selectionVersion=0;const workingAlignments=new Map();
 let geometryKey,geometryPromise;
 let preparationMode;
 let openingTexture,savedTexture;
+let workingTexture;const stagedFaces=new Set();
+const selectedFrame=()=>projectedFaceFrame(house,face(),views.projection);
 function geometryFor(selected) {
   const key=sourceKey(selected);
   if(key!==geometryKey){geometryKey=key;geometryPromise=extractBuilding(selected).then(r=>r.triangles);}
@@ -30,10 +32,14 @@ async function request(route='',data,method='POST') {
 const guard=fn=>async(...args)=>{try{await fn(...args);}catch(e){message(e.message,true);}};
 const asData=blob=>new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(Error('Could not read image.'));r.readAsDataURL(blob);});
 function controls() {
-  $('save').disabled=!house||!image||busy||loadingPhoto||Boolean(record&&(record.slot!=='draft'));
+  const readonly=Boolean(record&&record.slot!=='draft');
+  const target=views.projection&&face()&&facingFaces(house,views.projection).includes(face())&&selectedFrame();
+  $('set').disabled=!house||!image||!handles||!target||busy||loadingPhoto||readonly;
+  $('save').disabled=!stagedFaces.size||busy||loadingPhoto||readonly;
+  viewer.scene.screenSpaceCameraController.enableInputs=!busy;
   $('publish').disabled=!user||!record||!record.pendingReview||record.slot!=='draft'||busy;
   $('faces').disabled=busy;$('camera').disabled=$('file').disabled=busy||loadingPhoto||!house;$('back-to-flytastic').setAttribute('aria-disabled',String(busy));
-  $('publish').textContent='Freigeben';$('discard').disabled=!user||!record||!record.pendingReview||record.slot!=='draft'||busy;$('inspect-approved').disabled=!record?.finalized;$('inspect-draft').disabled=!record;
+  $('publish').textContent='Freigeben';$('discard').disabled=!user||!record||!record.pendingReview||record.slot!=='draft'||busy;$('inspect-approved').disabled=!record?.finalized||busy||loadingPhoto;$('inspect-draft').disabled=!record||busy||loadingPhoto;$('reload').disabled=busy||loadingPhoto;
   $('identity').textContent=user?'Hosting owner':'Everyone can contribute';
   $('revision').textContent=record?`${record.slot==='rendered'?'Freigegeben':'Entwurf'} ${record.revision} · ${record.pendingReview?'wartet auf Prüfung':'freigegeben'}`:'Noch nicht gespeichert';
   $('logout').hidden=!user;
@@ -42,12 +48,15 @@ function controls() {
   $('owner-access').hidden=Boolean(user);$('owner-review').hidden=!user;$('selected-face').disabled=!user||busy;$('selected-face').style.pointerEvents=user?'auto':'none';
 }
 const viewer=new C.Viewer('building-view',{baseLayer:false,baseLayerPicker:false,geocoder:false,homeButton:false,sceneModePicker:false,navigationHelpButton:false,animation:false,timeline:false,fullscreenButton:false,infoBox:false,selectionIndicator:false,skyBox:false,skyAtmosphere:false});
+// Selecting faces must not invoke Cesium's automatic double-click zoom.
+viewer.screenSpaceEventHandler.removeInputAction(C.ScreenSpaceEventType.LEFT_DOUBLE_CLICK);
 viewer.scene.backgroundColor=C.Color.fromCssColorString('#223b44');viewer.scene.screenSpaceCameraController.minimumZoomDistance=1;
 viewer.scene.renderError.addEventListener((scene,error)=>message(`3D preview: ${error.message}`,true));
 const views=createHouseViews(C,viewer);
+views.onProjection=()=>{if(image&&!handles&&selectedFrame())resetHandles();else {draw();controls();}};
 function resetView(){views.reset();}
 function outline() {
-  views.outline(face(),house);
+  views.outline(house);
 }
 async function updateSavedTexture() {
   if(!house)return;
@@ -64,52 +73,69 @@ async function updateSavedTexture() {
   await views.preview(currentHouse,texture);if(version!==previewVersion)return;
   $('atlas-preview').src=url||texture;
 }
+// Keep the alignment frame fixed in the panel while moving/scaling the photo.
+// Handles remain in photo pixels so preview and saving use the same mapping.
+function setPhotoView(next) {
+  if(handles){
+    handles=handles.map(([x,y])=>[(x*view.scale+view.x-next.x)/next.scale,(y*view.scale+view.y-next.y)/next.scale]);
+    dirty=true;controls();
+  }
+  view=next;
+}
 function fit() {
   if(!image)return;const scale=Math.max(.001,Math.min((canvas.width-60)/image.width,(canvas.height-60)/image.height));
-  view={scale,x:(canvas.width-image.width*scale)/2,y:(canvas.height-image.height*scale)/2};draw();
+  setPhotoView({scale,x:(canvas.width-image.width*scale)/2,y:(canvas.height-image.height*scale)/2});draw();
 }
 function syncHandle() {
   const p=handles?.[+$('handle').value];$('handle-x').value=p?Math.round(p[0]):'';$('handle-y').value=p?Math.round(p[1]):'';
 }
 function draw() {
-  if(house&&face())views.livePreview(house,face(),image,handles,imageUrl);
   $('photo-dropzone').classList.toggle('has-photo',Boolean(image));
   ctx.clearRect(0,0,canvas.width,canvas.height);if(!image){syncHandle();return;}
   ctx.save();ctx.translate(view.x,view.y);ctx.scale(view.scale,view.scale);ctx.drawImage(image,0,0);
   if(handles) {
     try {
-      const h=homography(frameCorners(face()),handles);ctx.strokeStyle='#ffe16b';ctx.lineWidth=2/view.scale;ctx.beginPath();
-      for(const edge of faceBoundaryEdges(house,face())){const [a,b]=edge.points.map(p=>project(h,p));ctx.moveTo(...a);ctx.lineTo(...b);}ctx.stroke();
+      const frame=selectedFrame();if(!frame){ctx.restore();syncHandle();return;}
+      const h=homography(PHOTO_FRAME,handles);
+      ctx.save();ctx.setTransform(1,0,0,1,0,0);
+      const transform=p=>{const uv=[(p[0]-frame[0][0])/(frame[1][0]-frame[0][0]),(p[1]-frame[0][1])/(frame[3][1]-frame[0][1])];if(h[6]*uv[0]+h[7]*uv[1]+1<=1e-6)return undefined;const q=project(h,uv);return [q[0]*view.scale+view.x,q[1]*view.scale+view.y];};
+      if(views.projection){
+        drawVisibleEdges(ctx,visibleProjectedEdges(house,views.projection,512,faceId),transform,2.5*devicePixelRatio,'#ff8a1c');
+      }
+      ctx.restore();
       ctx.beginPath();handles.forEach((p,i)=>ctx[i?'lineTo':'moveTo'](...p));ctx.closePath();ctx.strokeStyle='#ffffff88';ctx.setLineDash([6/view.scale,6/view.scale]);ctx.stroke();ctx.setLineDash([]);
     }catch{}
-    handles.forEach((p,i)=>{ctx.beginPath();ctx.arc(...p,Math.max(10,14*canvas.width/canvas.clientWidth)/view.scale,0,Math.PI*2);ctx.fillStyle=i===+$('handle').value?'#fff':'#e4b34f';ctx.fill();ctx.strokeStyle='#112c38';ctx.stroke();ctx.font=`bold ${12/view.scale}px system-ui`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#102b38';ctx.fillText(i+1,...p);});
+    handles.forEach((p,i)=>{ctx.beginPath();ctx.arc(...p,Math.max(10,14*canvas.width/canvas.clientWidth)/view.scale,0,Math.PI*2);ctx.fillStyle=i===+$('handle').value?'#fff':'#ff8a1c';ctx.fill();ctx.strokeStyle='#112c38';ctx.stroke();ctx.font=`bold ${12/view.scale}px system-ui`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#102b38';ctx.fillText(i+1,...p);});
   }ctx.restore();syncHandle();
 }
 function resetHandles() {
-  if(!image)return;handles=[[image.width*.12,image.height*.12],[image.width*.88,image.height*.12],[image.width*.88,image.height*.88],[image.width*.12,image.height*.88]];
+  if(!image)return;
+  const frame=selectedFrame();if(!frame){handles=undefined;draw();controls();return;}
+  const width=views.projection.bounds[2],height=views.projection.bounds[3];
+  const scale=Math.min((canvas.width-60)*.76/width,(canvas.height-60)*.76/height);
+  // Keep the full-house scale and position. Only the selected face's bounds
+  // receive handles; smaller faces must not expand to fill the photo panel.
+  handles=frame.map(([x,y])=>[
+    (canvas.width/2+(x-.5)*width*scale-view.x)/view.scale,
+    (canvas.height/2+(y-.5)*height*scale-view.y)/view.scale,
+  ]);
   dirty=true;draw();controls();
 }
-function rememberAlignment() {
-  if(image&&handles&&faceId)workingAlignments.set(faceId,{photoSession,handles:structuredClone(handles),view:{...view},provenance:$('provenance').value,dirty});
-}
 async function selectFace(selected,reset=false) {
-  if(busy)return;
-  if(reset){workingAlignments.clear();photoLoad++;photoSession++;loadingPhoto=false;image=imageUrl=handles=undefined;$('provenance').value='';}
-  else rememberAlignment();
-  const selection=++selectionVersion;faceId=selected;$('faces').value=selected;$('photo').value='';outline();
-  const working=workingAlignments.get(selected);
-  if(image) {
-    if(working?.photoSession===photoSession){handles=structuredClone(working.handles);view={...working.view};$('provenance').value=working.provenance;dirty=working.dirty;}
-    else dirty=true;
-  }else dirty=false;
-  draw();controls();
-  message(image?'Live-Vorschau · Speichern übernimmt diese Fläche und kehrt zur Karte zurück.':'Fläche antippen und ein Foto aufnehmen oder öffnen.');
+  if(busy||(loadingPhoto&&!reset))return;
+  const changed=faceId!==selected;
+  if(reset){photoLoad++;loadingPhoto=false;image=imageUrl=handles=undefined;workingTexture=undefined;stagedFaces.clear();openingTexture=undefined;dirty=false;$('provenance').value='';}
+  faceId=selected;$('faces').value=selected;
+  outline();views.selectFace(face());
+  if(changed&&image){handles=undefined;$('handle').value='0';fit();resetHandles();}else draw();
+  controls();alignmentMessage();
 }
+function alignmentMessage(){message('Orange Fläche ausrichten · Set übernimmt diese Fläche · Speichern beendet die Bearbeitung.');}
 $('faces').onchange=guard(()=>selectFace($('faces').value));
 async function loadPhoto(file) {
   if(!file)return;
   if(busy)throw Error('Wait for the current save to finish before loading another photo.');
-  if(!house||!face())throw Error('Wait for the building to load, then choose a face.');
+  if(!house)throw Error('Wait for the building to load.');
   const formats={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp'};
   const type=file.type==='image/jpg'?'image/jpeg':file.type||formats[file.name.split('.').pop().toLowerCase()];
   if(!Object.values(formats).includes(type))throw Error('Choose a JPEG, PNG, or WebP photo.');
@@ -118,7 +144,7 @@ async function loadPhoto(file) {
   try {
     let data=await asData(file.type===type?file:new Blob([file],{type}));const raw=new Image();raw.src=data;await raw.decode();const max=4096,scale=Math.min(1,max/Math.max(raw.naturalWidth,raw.naturalHeight));if(scale<1){const resized=document.createElement('canvas');resized.width=Math.round(raw.naturalWidth*scale);resized.height=Math.round(raw.naturalHeight*scale);resized.getContext('2d').drawImage(raw,0,0,resized.width,resized.height);data=resized.toDataURL('image/jpeg',.94);}const loaded=await readImage(data);
     if(generation!==photoLoad)return;
-    photoSession++;imageUrl=data;image=loaded;handles=undefined;fit();resetHandles();message('Live-Vorschau · Speichern übernimmt diese Fläche und kehrt zur Karte zurück.');
+    imageUrl=data;image=loaded;handles=undefined;fit();resetHandles();alignmentMessage();
   }catch(e){if(generation===photoLoad)throw e;}
   finally{if(generation===photoLoad){loadingPhoto=false;controls();}}
 }
@@ -151,28 +177,42 @@ canvas.onpointerdown=e=>{
   if(index>=0)$('handle').value=index;drag={index,point:p,view:{...view}};canvas.setPointerCapture(e.pointerId);draw();
 };
 canvas.onpointermove=e=>{
-  if(pointers.has(e.pointerId))pointers.set(e.pointerId,[e.clientX,e.clientY]);if(pinch&&pointers.size===2){const pts=[...pointers.values()],p=point({clientX:(pts[0][0]+pts[1][0])/2,clientY:(pts[0][1]+pts[1][1])/2}),scale=Math.max(.02,Math.min(15,pinch.view.scale*Math.hypot(pts[0][0]-pts[1][0],pts[0][1]-pts[1][1])/Math.max(1,pinch.distance)));view={scale,x:p[0]-(pinch.center[0]-pinch.view.x)*scale/pinch.view.scale,y:p[1]-(pinch.center[1]-pinch.view.y)*scale/pinch.view.scale};draw();return;}
+  if(busy)return;
+  if(pointers.has(e.pointerId))pointers.set(e.pointerId,[e.clientX,e.clientY]);if(pinch&&pointers.size===2){const pts=[...pointers.values()],p=point({clientX:(pts[0][0]+pts[1][0])/2,clientY:(pts[0][1]+pts[1][1])/2}),scale=Math.max(.02,Math.min(15,pinch.view.scale*Math.hypot(pts[0][0]-pts[1][0],pts[0][1]-pts[1][1])/Math.max(1,pinch.distance)));setPhotoView({scale,x:p[0]-(pinch.center[0]-pinch.view.x)*scale/pinch.view.scale,y:p[1]-(pinch.center[1]-pinch.view.y)*scale/pinch.view.scale});draw();return;}
   if(!drag)return;const p=point(e);
-  if(drag.index<0){view.x=drag.view.x+p[0]-drag.point[0];view.y=drag.view.y+p[1]-drag.point[1];}
+  if(drag.index<0)setPhotoView({...drag.view,x:drag.view.x+p[0]-drag.point[0],y:drag.view.y+p[1]-drag.point[1]});
   else {
     const next=handles.map(q=>[...q]);next[drag.index]=[(p[0]-view.x)/view.scale,(p[1]-view.y)/view.scale];
-    try{homography(frameCorners(face()),next);handles=next;dirty=true;controls();}catch(e){message(e.message,true);}
+    try{homography(PHOTO_FRAME,next);handles=next;dirty=true;controls();}catch(e){message(e.message,true);}
   }draw();
 };
 canvas.onpointerup=canvas.onpointercancel=e=>{pointers.delete(e.pointerId);pinch=null;drag=null;};
-canvas.addEventListener('wheel',e=>{if(!image)return;e.preventDefault();const p=point(e),scale=Math.max(.02,Math.min(15,view.scale*Math.exp(-e.deltaY*.001)));view.x=p[0]-(p[0]-view.x)*scale/view.scale;view.y=p[1]-(p[1]-view.y)*scale/view.scale;view.scale=scale;draw();},{passive:false});
+canvas.addEventListener('wheel',e=>{if(!image||busy)return;e.preventDefault();const p=point(e),scale=Math.max(.02,Math.min(15,view.scale*Math.exp(-e.deltaY*.001)));setPhotoView({scale,x:p[0]-(p[0]-view.x)*scale/view.scale,y:p[1]-(p[1]-view.y)*scale/view.scale});draw();},{passive:false});
 $('handle').onchange=draw;
 for(const key of ['handle-x','handle-y'])$(key).onchange=guard(()=>{
-  if(!handles||busy)return;const next=structuredClone(handles);next[+$('handle').value]=[+$('handle-x').value,+$('handle-y').value];homography(frameCorners(face()),next);handles=next;dirty=true;draw();controls();
+  if(!handles||busy)return;const next=structuredClone(handles);next[+$('handle').value]=[+$('handle-x').value,+$('handle-y').value];homography(PHOTO_FRAME,next);handles=next;dirty=true;draw();controls();
 });
 $('provenance').oninput=()=>{dirty=true;controls();};
 $('fit').onclick=fit;$('reset-alignment').onclick=resetHandles;$('reset-view').onclick=()=>house&&resetView();
+$('set').onclick=guard(async()=>{
+  if($('set').disabled)return;
+  busy=true;controls();message('Fläche wird gesetzt …');
+  await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
+  try{
+    const selected=faceId,edits=projectedEdits(house,views.projection,handles,imageUrl,2048,selected);
+    if(!edits[selected])throw Error('Eine zum Foto gerichtete Fläche auswählen.');
+    const baked=await bakeAtlas(house,edits,undefined,workingTexture||savedTexture?.data);
+    workingTexture=baked;stagedFaces.add(selected);dirty=true;
+    await views.preview(house,baked.toDataURL('image/jpeg',.92));
+    message('Fläche gesetzt · Weitere Fläche wählen oder mit Speichern abschliessen.');
+  }finally{busy=false;controls();}
+});
 $('save').onclick=guard(async()=>{
-  if(busy||loadingPhoto||!image)return;if(record&&(record.slot!=='draft'))throw Error('Reload the draft before editing.');busy=true;controls();message('4K-Textur wird gespeichert …');await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
+  if($('save').disabled||!workingTexture)return;busy=true;controls();message('4K-Textur wird gespeichert …');await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
   try {
-    const baked=await bakeAtlas(house,{[faceId]:{image:imageUrl,handles}},undefined,savedTexture?.data);
-    record=await request(`/${id}/save`,{source,house:compactHouse(house),face:faceId,atlas:baked.toDataURL('image/jpeg',.92),baseRevision:record?.latest||baseline,provenance:$('provenance').value});
-    dirty=false;views.clearLivePreview();location.assign($('back-to-flytastic').href);
+    const faces=[...stagedFaces],atlas=workingTexture.toDataURL('image/jpeg',.92);
+    record=await request(`/${id}/save`,{source,house:compactHouse(house),faces,atlas,baseRevision:record?.latest||baseline,provenance:$('provenance').value});
+    dirty=false;location.assign($('back-to-flytastic').href);
   }finally{busy=false;controls();}
 });
 async function publish(revision) {
@@ -215,9 +255,10 @@ $('history-load').onclick=guard(async()=>{
     $('history').append(li);
   }
 });
+function pickAt(position){const ray=viewer.camera.getPickRay(position);return ray&&pickFace(house,sub([ray.origin.x,ray.origin.y,ray.origin.z],house.origin),[ray.direction.x,ray.direction.y,ray.direction.z]);}
 const picker=new C.ScreenSpaceEventHandler(viewer.canvas);
 picker.setInputAction(guard(async e=>{
-  if(!house||busy)return;const ray=viewer.camera.getPickRay(e.position),selected=pickFace(house,sub([ray.origin.x,ray.origin.y,ray.origin.z],house.origin),[ray.direction.x,ray.direction.y,ray.direction.z]);
+  if(!house||busy||loadingPhoto)return;const selected=pickAt(e.position);
   if(selected&&selected!==faceId)await selectFace(selected);
 }),C.ScreenSpaceEventType.LEFT_CLICK);
 function populateFaces() {
@@ -264,20 +305,21 @@ async function boot() {
   }
   if(!record)baseline=(await request(`/${id}?baseline=1`))?.latest||0;
   populateFaces();views.start(house,source,id,launchView);
-  const largest=[...house.faces].sort((a,b)=>b.width*b.height-a.width*a.height)[0];
-  const clicked=launchView?.rayDirection&&launchView?.position?pickFace(house,sub(launchView.position,house.origin),launchView.rayDirection):undefined;
+  outline();
+  const largest=[...(views.projection?facingFaces(house,views.projection):house.faces)].sort((a,b)=>b.width*b.height-a.width*a.height)[0]||house.faces[0];
+  const clicked=pickAt(new C.Cartesian2(viewer.canvas.clientWidth/2,viewer.canvas.clientHeight/2));
   await selectFace(clicked||largest.id,true);busy=true;controls();
   try{await updateSavedTexture();resetView();}finally{busy=false;controls();}
-  window.houseWorkshop={get state(){return {id,house,record,faceId,handles,user,dirty,openingTexture,view:{...view},views:views.state};},selectFace,preview:updateSavedTexture,viewer,landscape:views.landscape};
+  window.houseWorkshop={get state(){return {id,house,record,faceId,handles,user,dirty,openingTexture,workingTexture,stagedFaces:[...stagedFaces],view:{...view},views:views.state};},selectFace,preview:updateSavedTexture,viewer,landscape:views.landscape};
   if(user){await refreshReviews();$('selected-face').style.pointerEvents='auto';$('selected-face').style.cursor='pointer';}
 }
 const reviewPoll=setInterval(()=>{if(user&&!busy&&!document.hidden)refreshReviews().catch(()=>{});},30000);
 window.addEventListener('pagehide',()=>{clearInterval(reviewPoll);photoLoad++;previewVersion++;picker.destroy();views.dispose();viewer.destroy();});
-$('back-to-flytastic').addEventListener('click',e=>{
-  if(busy){e.preventDefault();return;}
-  // The original atlas was never overwritten: removing the local shader restores it.
-  views.clearLivePreview();workingAlignments.clear();dirty=false;
-});
+$('back-to-flytastic').addEventListener('click',guard(async e=>{
+  e.preventDefault();if(busy)return;busy=true;controls();
+  photoLoad++;loadingPhoto=false;workingTexture=undefined;stagedFaces.clear();dirty=false;
+  try{if(house&&openingTexture)await views.preview(house,openingTexture);}finally{location.assign($('back-to-flytastic').href);}
+}));
 $('camera').onclick=()=>{if(!busy)$('camera-photo').click();};$('file').onclick=()=>{if(!busy)$('photo').click();};
 $('camera-photo').onchange=guard(async()=>{const file=$('camera-photo').files[0];$('camera-photo').value='';await loadPhoto(file);});
 $('selected-face').onclick=()=>$('review-dialog').showModal();
@@ -288,8 +330,8 @@ async function inspect(slot) {
     const next=await request(`/${id}?slot=${slot}`);if(!next)throw Error('Diese Textur wurde entfernt.');
     record=next;house=record.house;populateFaces();if(!face())faceId=house.faces[0].id;
     // Clear the photo before comparing saved textures; no staged alignment is applied.
-    workingAlignments.clear();photoLoad++;photoSession++;loadingPhoto=false;image=imageUrl=handles=undefined;
-    outline();draw();await updateSavedTexture();$('review-dialog').close();
+    photoLoad++;loadingPhoto=false;image=imageUrl=handles=undefined;workingTexture=undefined;stagedFaces.clear();openingTexture=undefined;dirty=false;
+    outline();views.selectFace(face());draw();await updateSavedTexture();$('review-dialog').close();
   }finally{busy=false;controls();}
 }
 $('inspect-draft').onclick=guard(()=>inspect('draft'));$('inspect-approved').onclick=guard(()=>inspect('rendered'));
@@ -303,9 +345,9 @@ $('discard').onclick=guard(async()=>{
   await selectFace(faceId,true);await updateSavedTexture();await refreshReviews();
   message('Änderungen verworfen · Die freigegebene Textur ist wieder sichtbar.');
 });
-// Owner review stays out of the four-button contribution toolbar.
+// Owner review stays outside the contribution toolbar.
 window.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('review-dialog').open)$('back-to-flytastic').click();});
-const canvasResize=new ResizeObserver(()=>{const r=canvas.getBoundingClientRect();if(!r.width||!r.height)return;const w=Math.round(r.width*devicePixelRatio),h=Math.round(r.height*devicePixelRatio);if(canvas.width!==w||canvas.height!==h){const sx=w/canvas.width,sy=h/canvas.height;view={scale:view.scale*Math.min(sx,sy),x:view.x*sx,y:view.y*sy};for(const working of workingAlignments.values())working.view={scale:working.view.scale*Math.min(sx,sy),x:working.view.x*sx,y:working.view.y*sy};canvas.width=w;canvas.height=h;draw();}});canvasResize.observe(canvas);
+const canvasResize=new ResizeObserver(()=>{const r=canvas.getBoundingClientRect();if(!r.width||!r.height)return;const w=Math.round(r.width*devicePixelRatio),h=Math.round(r.height*devicePixelRatio);if(canvas.width!==w||canvas.height!==h){const sx=w/canvas.width,sy=h/canvas.height;view={scale:view.scale*Math.min(sx,sy),x:view.x*sx,y:view.y*sy};canvas.width=w;canvas.height=h;draw();}});canvasResize.observe(canvas);
 window.addEventListener('pagehide',()=>canvasResize.disconnect());
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
 guard(boot)();

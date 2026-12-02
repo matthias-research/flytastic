@@ -19,6 +19,19 @@ async function setup(t,directory,options={}) {
   let cookie='';const send=async(route='',data,owner=false,headers={})=>{const r=await fetch(`http://127.0.0.1:${server.address().port}/api/house-textures${route}`,data===undefined?{headers:{...(owner?{Cookie:cookie}:{}),...headers}}:{method:'POST',headers:{'Content-Type':'application/json',...(owner?{Cookie:cookie}:{}),...headers},body:JSON.stringify(data)});const body=await r.json();if(r.headers.get('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];return {status:r.status,body,setCookie:r.headers.get('set-cookie')};};
   return {directory,send};
 }
+
+test('multi-face saves validate the complete selection and retain attribution for every face',async t=>{
+  const {directory,send}=await setup(t);
+  const multi=compactHouse(prepareHouse([...triangles,...triangles.map(t=>({...t,points:t.points.map(([x,y,z])=>[x,y,z+2])}))]));
+  await writeFile(path.join(directory,`prepared-${id}.json`),JSON.stringify({source,house:multi}));
+  const data={source,house:multi,faces:multi.faces.map(f=>f.id),baseRevision:0,atlas:`data:image/jpeg;base64,${jpeg().toString('base64')}`,provenance:'Shared photo'};
+  for(const faces of [[],['missing'],['f0','f0'],'f0',null])assert.equal((await send(`/${id}/save`,{...data,faces})).status,400);
+  const result=await send(`/${id}/save`,data);assert.equal(result.status,200);
+  const stored=JSON.parse(await readFile(path.join(directory,`${id}.json`),'utf8'));
+  assert.deepEqual(Object.keys(stored.draft.edits),data.faces);
+  for(const face of data.faces)assert.equal(stored.draft.edits[face].provenance,'Shared photo');
+  assert.equal((await send(`/${id}/save`,data)).status,409);
+});
 test('anonymous drafts render provisionally; hosting owner approval protects the rendered slot; only two textures survive',async t=>{
   const {directory,send}=await setup(t);await send('/session');await writeFile(path.join(directory,`prepared-${id}.json`),JSON.stringify({source,house}));
   assert.equal((await send('/register',{name:'root',password:'not-an-owner-account'})).status,404,'Registration and special usernames do not grant owner access');

@@ -59,34 +59,43 @@ by default for Swisstopo and can be disabled. Address matching is deferred.
 1. Tap a visible house to highlight it and open its building card. Choose
    **Texturieren**. Flight pauses and the editor opens in the same tab; closing
    returns to the previous landscape position and display settings.
-2. One landscape view orbits the selected house. Tap a face to select it. Its
-   boundary is outlined in yellow. There is no separate isolated-house viewer.
+2. One landscape view orbits the textured house. Tap one roof or wall to select
+   it. An orange highlight marks that face in the landscape and its orange
+   boundary appears over the photo. The photo panel shows only the active face.
+   The landscape also shows visible roof ridges, eaves, and wall corners.
 3. Landscape and photo occupy the left and right panes in landscape orientation,
    or top and bottom in portrait. Drag their divider to resize.
 4. **Kamera** requests a new photo using the outward-facing camera;
-   **Datei** chooses an existing JPEG, PNG, or WebP. Capture behavior depends on
-   the phone browser. Original files above 30 MiB are rejected; large photos are
-   reduced in the browser to a maximum 4096-pixel edge. HEIC conversion is not
-   implemented; browser-provided JPEG conversions are accepted.
-5. The existing four handles define the planar perspective transformation. The
-   full face outline, including concavities and holes, follows it. Drag the photo
-   to pan, pinch or use the mouse wheel to zoom. Working alignment is remembered
-   per face for the current photo. The house updates live while a handle is being dragged. A face-specific GPU
-   preview applies the same perspective transform without rebuilding the model,
-   baking 4K JPEGs, or uploading on pointer moves. No unsaved-change confirmation
-   dialogs appear.
-6. **Speichern** bakes only the current face into the shared 4K draft, then
-   returns to the map. Other saved faces remain unchanged; staged alignments on
-   other faces are not committed. Failed saves leave the editor open.
-7. **Verwerfen** discards the local preview and returns without writing anything.
-   The opening texture is retained as the baseline; dragging never changes the
-   persisted draft or approved texture, so cancel does not need a rollback upload
-   and cannot overwrite another contributor's newer work. Escape also discards.
+   **Datei** chooses an existing JPEG, PNG, or WebP. Files above 30 MiB are rejected;
+   large photos are reduced in the browser to a maximum 4096-pixel edge. Native
+   HEIC conversion is not implemented. Loading another photo retains Set work.
+5. Four handles surround the selected face's projected bounds at the full-house
+   scale and position; choosing a smaller face does not enlarge it or move the
+   3D camera. Only its outline is shown over the photo. Drag the photo to
+   pan and pinch or scroll to zoom beneath the fixed handles. Individual handles
+   adjust perspective. Orbiting updates the selected face's projection without
+   resetting the transform. Choosing a different face starts with a fresh
+   transform, centered photo, and initial zoom, retaining the loaded photo and
+   every already Set face. Hidden edges and triangulation diagonals are omitted.
+6. **Set** bakes only the selected camera-facing face into a local 4K working
+   atlas, keeps the editor open, and updates the house in place. A 2048-square
+   building depth buffer protects hidden portions, including on partially visible
+   faces. Faces must have normal dot viewing direction below -0.15. Other faces
+   and out-of-photo regions retain their pixels. Repeated Set replaces that face
+   without affecting other Set work. Between Sets the atlas remains a canvas,
+   avoiding repeated JPEG encoding of staged pixels. No Set operation uploads
+   a photo or texture. **Speichern** encodes the final JPEG at quality 0.92,
+   uploads only the explicitly Set face IDs and atlas with the opening concurrency
+   token, and exits. Unset alignment changes are not committed. A save conflict
+   or network failure leaves the editor and its local working atlas available.
+7. **Verwerfen** restores the cached opening texture locally and exits without
+   a write. It discards all local Set work for this editing session, and cannot
+   roll back another contributor's intervening save. Escape also discards.
 8. Original photographs and working handles are not persisted. Reopening loads
    the saved draft geometry and texture. Other public landscape sessions load the
    newest draft when their detail session loads; there is no cross-visitor push.
 
-Owner controls are separate from the four-button contribution interface.
+Owner controls are separate from the contribution interface.
 `/house-editor.html?review=1` opens owner sign-in and the queue. Selecting an entry
 opens that house for comparison and moderation; authenticated owners can tap the
 selected-face badge to reopen the review controls after viewing a texture.
@@ -289,7 +298,7 @@ README.md for deployment, provisioning, and verification commands.
 2. **UV generation and rendering:** freeze a compact polygon layout and render a
    replacement building. Implemented with xatlas and source geometry reloading.
 3. **Perspective editor:** face outlines, image navigation, drag/drop, four-point
-   mapping, and live texture previews with explicit saves. Implemented.
+   mapping, local single-face Set operations, and explicit save/cancel. Implemented.
 4. **Durable texture workflow:** 4K texture-only saves, provisional rendering,
    public drafts, protected approval fallback, revision-checked discard, two slots, and restart persistence. Implemented locally.
 5. **Validation and performance:** unit and Chrome pipeline tests exercise these

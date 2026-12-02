@@ -1,4 +1,5 @@
-import {loadHouseModel,faceBoundaryEdges,frameCorners,faceToAtlas,homography} from './house-geometry.js';
+import {loadHouseModel} from './house-geometry.js';
+import {projectHouse,facingFaces,drawSilhouette,visibleProjectedEdges,drawVisibleEdges} from './house-projection.js';
 import {TERRAIN_URL} from './models.js';
 import {withTerrainNormals} from './terrain-normals.js';
 import {createNearDetail} from './near-detail.js';
@@ -7,29 +8,17 @@ import {createNearDetail} from './near-detail.js';
 export function createHouseViews(C,landscape) {
   C.Ion.defaultAccessToken='';
   const $=id=>document.getElementById(id),removers=[];
-  let house,frame,sphere,initial,detail,model,modelVersion=0,disposed=false,started=false,error='',lastPose='',buildingId;
-  let photoSource,liveRevision=0;
-  // Handles change only these uniforms. The saved atlas and model stay intact.
-  const liveShader=new C.CustomShader({
+  let house,frame,sphere,initial,detail,model,modelVersion=0,disposed=false,started=false,error='',lastPose=[],buildingId;
+  let projection,onProjection,selectedFace,textureRevision=0;
+  const overlay=document.createElement('canvas');overlay.id='house-silhouette';document.querySelector('.building').append(overlay);
+  const selectionShader=new C.CustomShader({
     lightingModel:C.LightingModel.UNLIT,
-    uniforms:{
-      u_previewFace:{type:C.UniformType.FLOAT,value:-1},
-      u_photoTransform:{type:C.UniformType.MAT3,value:C.Matrix3.clone(C.Matrix3.IDENTITY)},
-      u_photoSize:{type:C.UniformType.VEC2,value:new C.Cartesian2(1,1)},
-      u_faceColor:{type:C.UniformType.VEC3,value:new C.Cartesian3(.65,.63,.58)},
-      u_photo:{type:C.UniformType.SAMPLER_2D,value:new C.TextureUniform({typedArray:new Uint8Array([0,0,0,0]),width:1,height:1,repeat:false})},
-    },
+    uniforms:{u_selectedFace:{type:C.UniformType.FLOAT,value:-1}},
     fragmentShaderText:`void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
-      if (abs(fsInput.attributes.preview_face - u_previewFace) > 0.1) return;
-      vec3 projected = u_photoTransform * vec3(fsInput.attributes.texCoord_0, 1.0);
-      vec2 uv = projected.xy / projected.z / u_photoSize;
-      vec4 photo = vec4(0.0);
-      if (all(greaterThanEqual(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)))) photo = texture(u_photo, uv);
-      material.diffuse = czm_srgbToLinear(mix(u_faceColor, photo.rgb, photo.a));
-      material.alpha = 1.0;
+      if (abs(fsInput.attributes.preview_face - u_selectedFace) < 0.1)
+        material.diffuse = mix(material.diffuse, czm_srgbToLinear(vec3(1.0,0.42,0.06)), 0.18);
     }`,
   });
-  function clearLivePreview() {if(disposed)return;liveShader.setUniform('u_previewFace',-1);landscape.scene.requestRender();}
   landscape.scene.backgroundColor=C.Color.fromCssColorString('#223b44');
   landscape.scene.globe.baseColor=C.Color.fromCssColorString('#4a6266');
   landscape.scene.globe.depthTestAgainstTerrain=true;
@@ -47,8 +36,28 @@ export function createHouseViews(C,landscape) {
     if(!house)return;
     const xyz=p=>[p.x,p.y,p.z],camera=landscape.camera;
     const value=JSON.stringify({position:xyz(camera.positionWC),direction:xyz(camera.directionWC),up:xyz(camera.upWC)});
-    if(value!==lastPose){lastPose=value;try{sessionStorage.setItem(`house-view:${buildingId}`,value);}catch{}}
+    const width=landscape.canvas.clientWidth,height=landscape.canvas.clientHeight;
+    const pose=[...xyz(camera.positionWC),...xyz(camera.directionWC),...xyz(camera.upWC),width,height];
+    const cameraChanged=pose.slice(0,9).some((v,i)=>Math.abs(v-(lastPose[i]??Infinity))>(i<3?1e-7:1e-10));
+    if(cameraChanged||pose[9]!==lastPose[9]||pose[10]!==lastPose[10]){lastPose=pose;updateProjection();try{sessionStorage.setItem(`house-view:${buildingId}`,value);}catch{}}
   }));
+  function updateProjection() {
+    if(!house)return;
+    const camera=landscape.camera,xyz=p=>[p.x,p.y,p.z];
+    projection=projectHouse(house,{position:xyz(camera.positionWC).map((v,i)=>v-house.origin[i]),direction:xyz(camera.directionWC),up:xyz(camera.upWC)});
+    overlay.width=Math.round(landscape.canvas.clientWidth*devicePixelRatio);overlay.height=Math.round(landscape.canvas.clientHeight*devicePixelRatio);
+    const ctx=overlay.getContext('2d');
+    if(projection) {
+      const [x,y,w,h]=projection.bounds,frustum=camera.frustum;
+      const sy=overlay.height/(2*Math.tan(frustum.fovy/2));
+      const transform=p=>[(x+p[0]*w)*sy+overlay.width/2,(y+p[1]*h)*sy+overlay.height/2];
+      drawVisibleEdges(ctx,visibleProjectedEdges(house,projection),transform,1.5*devicePixelRatio);
+      drawSilhouette(ctx,projection.triangles,transform,2*devicePixelRatio);
+      if(selectedFace)drawVisibleEdges(ctx,visibleProjectedEdges(house,projection,512,selectedFace.id),transform,2.5*devicePixelRatio,'#ff8a1c');
+      $('selected-face').textContent=selectedFace?'Fläche gewählt · Andere Fläche antippen':'Eine Fläche antippen';
+    } else $('selected-face').textContent='Für die Ausrichtung vom Haus wegzoomen';
+    onProjection?.(projection);
+  }
   function reset() {
     if(!frame)return;
     let heading=.5,pitch=-.28;
@@ -106,37 +115,17 @@ export function createHouseViews(C,landscape) {
       sphere=C.BoundingSphere.fromPoints(points);frame=C.Transforms.eastNorthUpToFixedFrame(sphere.center);reset();
       if(!started){started=true;surroundings(source);}
     },
-    outline(face,geometry=house) {
-      landscape.entities.removeAll();
-      for(const edge of faceBoundaryEdges(geometry,face))landscape.entities.add({polyline:{positions:edge.world.map(p=>new C.Cartesian3(...p.map((v,i)=>v+geometry.origin[i]))),width:6,
-        material:new C.PolylineOutlineMaterialProperty({color:C.Color.YELLOW,outlineColor:C.Color.BLACK.withAlpha(.98),outlineWidth:2}),arcType:C.ArcType.NONE}});
-      $('selected-face').textContent=`Fläche ${face.id}`;
-    },
+    outline(geometry=house) {house=geometry;updateProjection();},
+    set onProjection(callback){onProjection=callback;},
+    get projection(){return projection;},
+    selectFace(face){selectedFace=face;selectionShader.setUniform('u_selectedFace',house.faces.indexOf(face));updateProjection();landscape.scene.requestRender();},
     async preview(next,image) {
-      clearLivePreview();
-      const version=++modelVersion,nextModel=await loadHouseModel(C,landscape,next,image,{previewFaceIds:true,customShader:liveShader});
+      const version=++modelVersion,nextModel=await loadHouseModel(C,landscape,next,image,{previewFaceIds:true,customShader:selectionShader});
       if(disposed||version!==modelVersion){if(!landscape.isDestroyed())landscape.scene.primitives.remove(nextModel);return;}
-      if(model)landscape.scene.primitives.remove(model);model=nextModel;
+      if(model)landscape.scene.primitives.remove(model);model=nextModel;textureRevision++;
     },
-    livePreview(geometry,face,image,handles,source) {
-      if(!image||!handles){clearLivePreview();return;}
-      const h=homography(frameCorners(face).map(p=>faceToAtlas(face,p).map(v=>v/geometry.size)),handles);
-      if(photoSource!==source) {
-        const input=document.createElement('canvas');input.width=image.width;input.height=image.height;
-        const ctx=input.getContext('2d',{willReadFrequently:true});ctx.drawImage(image,0,0);
-        // Keep the photo's top row at v=0, matching the editor's atlas coordinates.
-        liveShader.setUniform('u_photo',new C.TextureUniform({typedArray:ctx.getImageData(0,0,image.width,image.height).data,width:image.width,height:image.height,repeat:false}));
-        photoSource=source;
-      }
-      liveShader.setUniform('u_photoTransform',C.Matrix3.fromRowMajorArray([...h,1]));
-      liveShader.setUniform('u_photoSize',new C.Cartesian2(image.width,image.height));
-      liveShader.setUniform('u_faceColor',new C.Cartesian3(...(face.color||[.65,.63,.58])));
-      liveShader.setUniform('u_previewFace',geometry.faces.indexOf(face));liveRevision++;
-      landscape.scene.requestRender();
-    },
-    clearLivePreview,
     reset,
-    get state(){return {detail:detail?.status,error,modelReady:Boolean(model?.ready),liveRevision,liveFace:liveShader.uniforms.u_previewFace.value};},
-    dispose(){disposed=true;modelVersion++;for(const remove of removers)remove();detail?.dispose();if(model)landscape.scene.primitives.remove(model);liveShader.destroy();},
+    get state(){return {detail:detail?.status,error,modelReady:Boolean(model?.ready),textureRevision,selectedFace:selectedFace?.id,projectedFaces:projection?facingFaces(house,projection).map(f=>f.id):[]};},
+    dispose(){disposed=true;modelVersion++;for(const remove of removers)remove();detail?.dispose();if(model)landscape.scene.primitives.remove(model);selectionShader.destroy();},
   };
 }

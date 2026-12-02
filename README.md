@@ -54,13 +54,30 @@ caches. Returning to an already viewed surface avoids rebuilding its heightmaps.
 
 Choose **Swisstopo**, zoom below 450 m above ground and wait for nearby houses.
 Tap a house, then **Texturieren**. The editor opens in the same tab, with the
-landscape and photograph side by side or stacked in portrait. Use **Kamera** or
-**Datei**, move the existing four perspective handles, and choose **Speichern**.
-Only the selected face is saved. Drag the photo to pan and pinch or scroll to
-zoom. A movable divider adjusts the panes. **Speichern** commits the selected face and returns to the previous landscape
-position and display options. **Verwerfen** returns without committing. The house
-updates live during perspective dragging; this preview stays local, with the
-opening texture retained as the baseline. No uploads happen during adjustment.
+landscape and photograph side by side or stacked in portrait. Select one roof
+or wall on the left; it is marked orange in both panels. The right panel shows
+only that active face, with four handles around its camera-projected outline.
+Selection keeps the whole-house scale and position instead of enlarging the face;
+the 3D camera stays unchanged.
+The left house stays textured and also shows visible structural edges.
+
+Use **Kamera** or **Datei** to load a photo. Drag the photo to pan, pinch or scroll
+to zoom underneath the fixed face handles, and drag individual handles to adjust
+perspective. Rotating the house updates the projected shape without resetting
+the current transform. Choosing a different face resets its handles, photo pan,
+and zoom; already Set texture work remains. A divider resizes the panes.
+
+**Set** applies only the selected face to a local working texture and stays in
+the editor. Repeat for additional faces or replace a face by setting it again.
+Only visible portions receive photo pixels; other faces and hidden/out-of-photo
+portions retain their texture. The working atlas is kept losslessly in memory
+between Set operations. No contribution is uploaded until **Speichern**.
+
+**Speichern** uploads the staged 4096-square JPEG and the explicitly Set face IDs,
+then exits to the landscape. Adjustments that have not been applied with Set are
+not included. **Verwerfen** restores the cached opening texture and exits without
+writing or overwriting a newer contributor's work. Failed saves retain the local
+working texture in the editor. Trees and other photo occluders are not masked.
 
 Contributors need no account. Photos and alignment handles stay in the browser;
 only the baked 4096² JPEG and compact UV/source metadata are persisted. Large
