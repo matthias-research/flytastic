@@ -6,6 +6,7 @@ import { configurePlaceSearch } from './place-search.js';
 import { wgsToSwiss } from './swiss-coordinates.js';
 import { configureMapNavigation } from './map-navigation.js';
 import { createGeographicLabels } from './geographic-labels.js';
+import {createHousePhotos} from './house-photos.js';
 
 const $=id=>document.getElementById(id),surface=$('viewport'),params=new URLSearchParams(location.search);
 const modelId=params.get('model')==='swisstopo'?'swisstopo':params.get('model')==='original'?'original':$('model').value;
@@ -75,6 +76,18 @@ $('near-detail').onchange=()=>{
   const url=new URL(location.href);url.searchParams.set('detail',nearDetail?'1':'0');history.replaceState(null,'',url);
 };
 let selectedHouse,selectionGeneration=0,tapStart;const mapPointers=new Set();
+// Some phone browsers retarget the selection tap's compatibility click to a
+// button in the card that just appeared underneath the finger. Card actions
+// require their own press; keyboard/assistive activation has click detail 0.
+let houseCardPress=false;
+document.addEventListener('pointerdown',e=>{houseCardPress=$('house-card').contains(e.target);},{capture:true});
+document.addEventListener('pointercancel',()=>{houseCardPress=false;},{capture:true});
+$('house-card').addEventListener('click',e=>{
+  if(e.detail!==0&&!houseCardPress){e.preventDefault();e.stopImmediatePropagation();}
+  houseCardPress=false;
+},{capture:true});
+const housePhotos=createHousePhotos({getSource:()=>selectedHouse,onCount:(source,count)=>{if(source===selectedHouse)$('house-photos').textContent=`Fotos (${count})`;}});
+$('house-photo-add').onclick=housePhotos.add;$('house-photo-capture').onclick=housePhotos.capture;$('house-photos').onclick=housePhotos.open;
 const closeHouse=()=>{selectionGeneration++;selectedHouse=null;$('house-card').hidden=true;renderer?.highlightHouse?.(null);};
 $('house-dismiss').onclick=closeHouse;
 $('view-menu').onclick=()=>{const open=$('view-options').hidden;$('view-options').hidden=!open;$('view-menu').setAttribute('aria-expanded',String(open));};
@@ -103,6 +116,7 @@ surface.addEventListener('pointerup',e=>{
   if(!source){closeHouse();return;}pauseFlight();
   selectedHouse={tile:{url:source.tile.url,frame:source.tile.frame,upAxis:source.tile.upAxis},part:source.part,feature:source.feature,members:source.members,buildingId:source.buildingId,view:renderer.editorView?.(e.clientX-r.left,e.clientY-r.top)};
   $('house-card').hidden=false;$('house-identity').textContent=source.buildingId?`Gebäude ${source.buildingId}`:'Gebäude ausgewählt';
+  $('house-photos').textContent='Fotos';housePhotos.count(selectedHouse);
   $('house-geometry').textContent='Geometrie wird geladen …';
   const generation=++selectionGeneration,selection=selectedHouse;
   import('./house-building.js').then(m=>m.extractBuilding(selection)).then(result=>{

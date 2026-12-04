@@ -6,10 +6,14 @@ import {sourceKey} from './house-source.js';
 import {compactHouse,expandHouse} from './house-layout.js';
 import {extractBuilding,demoTriangles} from './house-building.js';
 import {createFaceSelectionBrush,SELECTION_BRUSH_RADIUS} from './house-selection.js';
+import {createHousePhotos} from './house-photos.js';
+import {houseGlb} from './house-export.js';
 
 const $=id=>document.getElementById(id),C=window.Cesium,canvas=$('alignment'),ctx=canvas.getContext('2d');
 const api='/api/house-textures';
 let source,id,house,record,user,faceId,image,imageUrl,handles,dirty=false,busy=false,previewVersion=0;
+const housePhotos=createHousePhotos({getSource:()=>source,onChoose:loadPhoto,blocked:()=>busy||loadingPhoto||!house});
+$('house-photos').onclick=housePhotos.open;
 let view={scale:1,x:0,y:0},drag,handleSize,canvasDpr=devicePixelRatio,selectionBrush;
 let launchView;
 let photoLoad=0,loadingPhoto=false,baseline=0;
@@ -39,6 +43,7 @@ function controls() {
   $('save').disabled=!stagedFaces.size||busy||loadingPhoto||readonly;
   $('select-all').disabled=!house||!views.projection||busy||loadingPhoto||readonly;
   $('deselect-all').disabled=!selectedFaces.size||busy||loadingPhoto||readonly;
+  $('download-glb').disabled=!house||!(workingTexture||savedTexture?.data)||busy||loadingPhoto;
   viewer.scene.screenSpaceCameraController.enableInputs=!busy&&!selectionBrush;
   $('publish').disabled=!user||!record||!record.pendingReview||record.slot!=='draft'||busy;
   $('faces').disabled=busy;$('camera').disabled=$('file').disabled=busy||loadingPhoto||!house;$('back-to-flytastic').setAttribute('aria-disabled',String(busy));
@@ -233,6 +238,19 @@ for(const key of ['handle-x','handle-y'])$(key).onchange=guard(()=>{
 });
 $('provenance').oninput=()=>{dirty=true;controls();};
 $('fit').onclick=fit;$('reset-alignment').onclick=resetHandles;$('reset-view').onclick=()=>house&&resetView();
+$('download-glb').onclick=guard(async()=>{
+  if($('download-glb').disabled)return;
+  busy=true;controls();message('GLB mit Geometrie, UVs und Textur wird erstellt …');
+  try {
+    const texture=workingTexture?await new Promise((resolve,reject)=>workingTexture.toBlob(blob=>blob?resolve(blob):reject(Error('Textur konnte nicht exportiert werden.')),'image/png')):await(await fetch(savedTexture.data)).blob();
+    const name=`house-${source.buildingId||id}`;
+    const bytes=houseGlb(house,new Uint8Array(await texture.arrayBuffer()),texture.type,{name,source});
+    const url=URL.createObjectURL(new Blob([bytes],{type:'model/gltf-binary'})),link=document.createElement('a');
+    link.href=url;link.download=`${name}.glb`;document.body.append(link);link.click();link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),60000);
+    message('GLB heruntergeladen · Enthält die aktuelle Textur einschliesslich mit Set gesetzter Flächen.');
+  }finally{busy=false;controls();}
+});
 $('set').onclick=guard(async()=>{
   if($('set').disabled)return;
   busy=true;controls();message('Fläche wird gesetzt …');

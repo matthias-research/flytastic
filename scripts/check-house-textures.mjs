@@ -100,7 +100,7 @@ try{
   const initial=await page.evaluate(()=>({id:window.houseWorkshop.state.id,house:window.houseWorkshop.state.house,face:window.houseWorkshop.state.faceId})),id=initial.id,allFaces=initial.house.faces.map(f=>f.id);
   assert.equal(initial.house.size,4096);assert.equal(await page.locator('.cesium-viewer').count(),1);
   assert.equal(await page.locator('#mode-house,#mode-side,#preview').count(),0);
-  assert.deepEqual(await page.locator('.actions').locator('button,a').allTextContents(),['Kamera','Datei','Set','Speichern','Verwerfen']);
+  assert.deepEqual(await page.locator('.actions').locator('button,a').allTextContents(),['Kamera','Datei','Hausfotos','Set','Speichern','Verwerfen']);
   assert.equal(await page.locator('#set').isDisabled(),true);assert.equal(await page.locator('#save').isDisabled(),true);
   assert.equal(await page.evaluate(()=>window.houseWorkshop.state.views.selectedFace),initial.face);
   await loadPhoto(page);assert.equal(await page.locator('#save').isDisabled(),true,'A photo alone is not saved until Set');

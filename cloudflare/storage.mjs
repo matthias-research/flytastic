@@ -3,11 +3,11 @@ import {Buffer} from 'node:buffer';
 const missing=()=>Object.assign(Error('Not found'),{code:'ENOENT'});
 
 // Metadata is strongly consistent SQLite-backed Durable Object storage. Only
-// baked JPEGs live in R2; source photographs and owner keys are never uploaded.
+// baked JPEGs and shared source photos live in R2; owner keys stay separate.
 export function createCloudStorage(storage,bucket) {
   const pending=new Map();
   const key=name=>name.replaceAll('\\','/').replace(/^\/textures\//,'');
-  const asset=name=>key(name).startsWith('assets/');
+  const asset=name=>/^(assets|photos)\//.test(key(name));
   return {
     mkdir:async()=>{},
     async readFile(name,encoding) {
@@ -20,7 +20,7 @@ export function createCloudStorage(storage,bucket) {
     async writeFile(name,value) {
       const file=key(name);
       if(file.endsWith('.tmp')){pending.set(file,value);return;}
-      if(asset(name)){await bucket.put('textures/'+file,value,{httpMetadata:{contentType:'image/jpeg',cacheControl:'public, max-age=31536000, immutable'}});await storage.put('asset:'+file.slice(7),true);return;}
+      if(asset(name)){await bucket.put('textures/'+file,value,{httpMetadata:{contentType:'image/jpeg',cacheControl:file.startsWith('photos/')?'no-store':'public, max-age=31536000, immutable'}});await storage.put((file.startsWith('photos/')?'photo:':'asset:')+file.slice(7),true);return;}
       await storage.put('file:'+file,typeof value==='string'?value:Buffer.from(value).toString());
     },
     async rename(from,to) {
@@ -40,7 +40,7 @@ export function createCloudStorage(storage,bucket) {
     },
     async unlink(name) {
       const file=key(name);pending.delete(file);
-      if(asset(name)){await bucket.delete('textures/'+file);await storage.delete('asset:'+file.slice(7));}
+      if(asset(name)){await bucket.delete('textures/'+file);await storage.delete((file.startsWith('photos/')?'photo:':'asset:')+file.slice(7));}
       else await storage.delete('file:'+file);
     },
   };

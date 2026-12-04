@@ -4,6 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>Flytastic — Swiss terrain explorer</title>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/house-photos.css">
   <link rel="stylesheet" href="/mobile-fullscreen.css">
   <script type="module" src="/mobile-fullscreen.js"></script>
 </head>
@@ -66,7 +67,7 @@
     <div class="controls"><p><kbd>Space</kbd><span>Cruise on / off</span></p><p><kbd>Drag</kbd><span>Pan · scroll to zoom</span></p><p><kbd>Ctrl + drag</kbd><span>Orbit · Esc pauses flight</span></p></div>
     <button id="reset-menu">Ansicht zurücksetzen</button><a class="owner-link" href="/house-editor.html?review=1">Texturen prüfen</a>
   </aside>
-  <section id="house-card" hidden aria-label="Ausgewähltes Haus"><button id="house-dismiss" aria-label="Auswahl schliessen">×</button><strong>Ausgewähltes Haus</strong><p id="house-identity"></p><p id="house-geometry" role="status"></p><button id="house-texture" class="primary">Texturieren</button></section>
+  <section id="house-card" hidden aria-label="Ausgewähltes Haus"><button id="house-dismiss" aria-label="Auswahl schliessen">×</button><strong>Ausgewähltes Haus</strong><p id="house-identity"></p><p id="house-geometry" role="status"></p><button id="house-texture" class="primary">Texturieren</button><div class="house-photo-actions"><button id="house-photo-add">Foto hinzufügen</button><button id="house-photo-capture">Foto aufnehmen</button><button id="house-photos">Fotos</button></div></section>
   <section class="telemetry" aria-label="Fluginformation"><span><strong id="mobile-height">—</strong><small>m ü. M.</small></span><span><strong id="mobile-speed">0</strong><small>km/h</small></span></section>
   <section class="flight-controls" aria-label="Flight controls">
     <div class="flight-panel-heading"><span>FLIGHT CONTROL</span><span id="flight-pitch-value">−2° pitch</span><span id="flight-speed">0 km/h</span></div>

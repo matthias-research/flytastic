@@ -34,6 +34,15 @@ try {
   assert.equal((await send('/prepare',{source})).body.requiresPreparation,true);
   assert.equal((await send('/prepare',{source,triangles,house})).status,200);
   const jpeg=marker=>Buffer.from([255,216,255,192,0,17,8,16,0,16,0,3,1,17,0,2,17,0,3,17,0,255,217,marker]);
+  const photoSource={...source,feature:9},photoList='/photos?source='+encodeURIComponent(JSON.stringify(photoSource));
+  const uploadedPhoto=await send('/photos',{source:photoSource,image:'data:image/jpeg;base64,'+jpeg(7).toString('base64')});
+  assert.equal(uploadedPhoto.status,201,JSON.stringify(uploadedPhoto.body));
+  assert.equal((await env.DATA.list({prefix:'textures/photos/'})).objects.length,1,'Source photos live in R2');
+  await worker.evictDurableObject('TEXTURES',{name:'main'});
+  assert.equal((await send(photoList)).body.length,1,'House photos survive Durable Object eviction');
+  const photoResponse=await harness.fetch(new URL(uploadedPhoto.body.url,url));
+  assert.equal(photoResponse.status,200);assert.equal(photoResponse.headers.get('Cache-Control'),'no-store');
+  assert.deepEqual(Buffer.from(await photoResponse.arrayBuffer()),jpeg(7));
   const save=(baseRevision,marker,options)=>send(`/${id}/save`,{source,house,faces:house.faces.map(f=>f.id),baseRevision,atlas:'data:image/jpeg;base64,'+jpeg(marker).toString('base64')},options);
   let saved=await save(0,1);assert.equal(saved.status,200,JSON.stringify(saved.body));
   assert.equal((await send(`/${id}/publish`,{revision:1,baseRevision:1})).status,403);
@@ -53,6 +62,11 @@ try {
   assert.equal((await send('/session',undefined,{asOwner:true})).body.user.role,'owner','Owner sessions survive eviction');
   assert.equal((await harness.fetch(new URL(approved,url))).status,200);
   const images=await env.DATA.list({prefix:'textures/assets/'});assert.equal(images.objects.length,1,'Only the approved fallback remains after discard');
+  assert.equal((await send(photoList)).body.length,1,'Texture saves and discard preserve house photos');
+  const deletedPhoto=await harness.fetch(new URL(uploadedPhoto.body.url,url),{method:'DELETE',headers:{Cookie:guest,'Content-Type':'application/json'},body:'{}'});
+  assert.equal(deletedPhoto.status,200);
+  assert.equal((await harness.fetch(new URL(uploadedPhoto.body.url,url))).status,404);
+  assert.equal((await env.DATA.list({prefix:'textures/photos/'})).objects.length,0,'Photo deletion removes R2 data');
   console.log('Cloudflare workflow passed: guest sessions, layout validation, R2 saves, approval/discard, conflict checks, CSRF rejection, and persistence after eviction.');
 
   const complexSource={...source,feature:2},complexTriangles=curvedHouse(),complexHouse=compactHouse(await optimizeHouse(complexTriangles,{budgetMs:0}));

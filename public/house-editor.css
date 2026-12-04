@@ -14,3 +14,8 @@
 
 /* Save/status messages must not resize the alignment canvas. */
 #status{height:4.2em;min-height:4.2em;line-height:1.4;overflow:auto}
+
+.actions{grid-template-columns:repeat(6,minmax(0,1fr))}
+@media(max-width:600px){.actions{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
+.selection-actions{flex-wrap:wrap;max-width:calc(100% - 24px)}

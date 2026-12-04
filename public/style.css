@@ -90,3 +90,5 @@ aside{top:calc(max(16px,env(safe-area-inset-top)) + 112px);left:max(16px,env(saf
 @media(max-height:480px){.flight-controls{--pad-size:88px}aside{max-height:calc(100dvh - 135px)}#house-card{left:auto;right:260px;bottom:44px}}
 
 #house-geometry{font-size:12px;color:#b2aebc}
+
+.house-photo-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.house-photo-actions button{min-height:44px}

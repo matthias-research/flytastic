@@ -90,8 +90,17 @@ not included. **Verwerfen** restores the cached opening texture and exits withou
 writing or overwriting a newer contributor's work. Failed saves retain the local
 working texture in the editor. Trees and other photo occluders are not masked.
 
-Contributors need no account. Photos and alignment handles stay in the browser;
-only the baked 4096² JPEG and compact UV/source metadata are persisted. Large
+Contributors need no account. Select a house and use **Foto hinzufügen** (multiple
+files supported) or **Foto aufnehmen** to save photos for later use on another
+device. **Fotos** opens its shared gallery; **Hausfotos** in the texture editor
+loads a saved photo into alignment. Anyone can view, use, and delete these photos
+without signing in. Deletion requires confirmation and leaves baked textures intact.
+Photos persist independently of texture drafts and review, including houses with
+no saved texture. Building UUIDs associate photos across source revisions when
+available; otherwise the pinned building source identifies the house.
+Uploads are re-encoded to JPEG at a maximum 4096-pixel edge, omitting EXIF metadata.
+Photos opened directly in the editor and alignment handles stay in the browser;
+source photos are uploaded only through the map photo actions. Large
 photos are reduced locally to a 4096-pixel maximum edge; files above 30 MiB are
 rejected. Native HEIC conversion is not implemented.
 
@@ -118,9 +127,20 @@ a UUID form one building. New layouts use a 1024² packing grid scaled to 4096²
 fast heuristic placement with brute-force search disabled, a 12-second packing
 safety ceiling, and a 45-second preparation timeout. Cached layouts stay frozen.
 At most two houses prepare concurrently. Retained slots share matching JPEG assets and
-obsolete files are removed; no source photographs or rollback history are kept.
+obsolete texture files are removed; shared source photos remain until manually
+deleted. No texture rollback history is kept.
 Legacy layout optimization remains supported by the storage/editor internals.
 
+**GLB herunterladen** above the house preview exports the entire house with its
+geometry, UVs, normals, and embedded current texture in one `.glb` file. Work
+applied with **Set** is included without saving to the server; unapplied photo
+alignment is excluded. Exports use metres in a local Y-up frame, with geographic
+east along +X and south along +Z. The original ECEF origin and building source
+are retained in glTF extras. Run `npm run test:house-export` to check downloads,
+texture embedding, and loading the exported model back into the renderer.
+
+Run `npm run test:house-photos` for phone uploads, camera input, cross-device
+photo selection, and deletion checks using isolated local test storage.
 Try `/house-editor.html?demo=1` for an offline synthetic house. Run
 `npm run test:house-textures` for the Chrome phone-layout, save, comparison, and
 moderation checks; artifacts use isolated `.local/house-test-*/` directories.
@@ -458,8 +478,8 @@ The Worker serves static assets and the original landscape API. Original imagery
 archives live as 32 MiB R2 chunks and are decoded on demand. Baked house JPEGs
 also live in the private `flytastic-data` R2 bucket. SQLite-backed Durable Object
 storage holds the texture records and frozen layouts and serializes revisions.
-Browser workers perform xatlas preparation; photos and photo alignment remain
-in the browser. Guest sessions are signed, secure, HTTP-only cookies. Preparation
+Browser workers perform xatlas preparation. Shared source photos live separately
+in R2, with photo records in Durable Object storage; alignment remains in the browser. Guest sessions are signed, secure, HTTP-only cookies. Preparation
 is limited to 30 requests per 10 minutes and other contribution writes to 60 per
 hour, for both the guest session and IP address. Owner login permits 10 attempts
 per 15 minutes per IP.
