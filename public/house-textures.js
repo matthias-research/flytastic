@@ -1,4 +1,4 @@
-import {loadHouseModel} from './house-geometry.js';
+import {loadHouseModel,prepareHouse} from './house-geometry.js';
 import {housesOverlap,sourceMembers} from './house-source.js';
 import {expandHouse} from './house-layout.js';
 import {extractBuilding} from './house-building.js';
@@ -24,12 +24,12 @@ export function createHouseTextures(C,viewer,shaderFactory,warmup,excludeHouse) 
         if(!response.ok)throw Error('Texture record unavailable');
         const record=await response.json();if(!record||disposed||entry.dead){count--;continue;}
         const {triangles}=await extractBuilding(record.source,await (await fetch(entry.blob)).arrayBuffer(),entry.textureAbort.signal);
-        record.house=expandHouse(record.house,triangles);if(disposed||entry.dead){count--;continue;}
+        record.house=record.house?expandHouse(record.house,triangles):prepareHouse(triangles,undefined,{pack:false});if(disposed||entry.dead){count--;continue;}
         const features=sourceMembers(record.source).map(m=>{const part=entry.parts[m.part];return part&&m.feature<part.featuresLength?part.getFeature(m.feature):undefined;});
         if(features.some(f=>!f)){count--;continue;}
-        const shader=shaderFactory();owned={shader,entry,ready:false,gpuPending:new Set(),canDraw:entry.canDraw};entry.customModels.push(owned);
+        const shader=shaderFactory(record);owned={shader,entry,ready:false,gpuPending:new Set(),canDraw:entry.canDraw};entry.customModels.push(owned);
         owned.onGpuReady=()=>{if(entry.dead||disposed)return;owned.ready=true;for(const feature of features)feature.color=new C.Color(1,1,1,0);};
-        const model=await loadHouseModel(C,viewer,record.house,record.atlas,{customShader:shader,id:{houseSource:item.source}});owned.model=model;
+        const model=await loadHouseModel(C,viewer,record.house,record.atlas,{customShader:shader,colors:record.colors,id:{houseSource:item.source}});owned.model=model;
         if(disposed||entry.dead){viewer.scene.primitives.remove(model);continue;}
         // Keep the original visible until the replacement is actually ready to render.
         owned.detach=warmup.attach(model,owned);

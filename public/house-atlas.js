@@ -1,4 +1,4 @@
-import {SIZE,frameCorners,homography,project,faceToAtlas,atlasToFace,barycentric,interpolateTriangle} from './house-geometry.js';
+import {SIZE,frameCorners,homography,project,faceToAtlas,atlasToFace,barycentric,interpolateTriangle,faceBaseColor} from './house-geometry.js';
 import {rasterTriangle} from './house-atlas-layout.js';
 
 export async function readImage(url) {
@@ -10,10 +10,16 @@ export function facePath(ctx,face) {
   ctx.beginPath();
   for(const t of face.atlasTriangles||face.points.map(t=>t.map(p=>faceToAtlas(face,p)))){t.forEach((p,i)=>ctx[i?'lineTo':'moveTo'](...p));ctx.closePath();}
 }
+// Portable GLB export flattens a copy; stored photos stay independent of colors.
+export async function flattenAtlas(house,image,colors){
+  if(typeof image==='string')image=await readImage(image);
+  const edits=Object.fromEntries(house.faces.map(face=>[face.id,{color:faceBaseColor(house,face,colors)}]));
+  const canvas=await bakeAtlas(house,edits);canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);return canvas;
+}
 export async function bakeAtlas(house,edits,highlight,baseAtlas) {
   if(house.version===4)return bakeIndexedAtlas(house,edits,highlight,baseAtlas);
   const size=house.size||SIZE,atlas=document.createElement('canvas');atlas.width=atlas.height=size;const ctx=atlas.getContext('2d');
-  ctx.fillStyle='#a6a194';ctx.fillRect(0,0,SIZE,SIZE);
+
   if(typeof baseAtlas==='string')baseAtlas=await readImage(baseAtlas);
   if(baseAtlas)ctx.drawImage(baseAtlas,0,0,size,size);
   const cache=new Map(),pixelCache=new Map();
@@ -23,9 +29,9 @@ export async function bakeAtlas(house,edits,highlight,baseAtlas) {
     const layer=document.createElement('canvas');layer.width=Math.min(size,face.rect.x+face.rect.w+gutter)-left;layer.height=Math.min(size,face.rect.y+face.rect.h+gutter)-top;
     const out=layer.getContext('2d');out.translate(-left,-top);
     const edit=edits[face.id];
-    const color=face.color||[.65,.63,.58];facePath(out,face);out.fillStyle=`rgb(${color.map(v=>Math.round(v*255)).join(',')})`;out.fill();
+    if(edit?.color){facePath(out,face);out.fillStyle=edit.color;out.fill();}
     if(edit?.preserve&&baseAtlas){out.save();facePath(out,face);out.clip();out.drawImage(baseAtlas,0,0,size,size);out.restore();}
-    if(edit) {
+    if(edit&&!edit.color) {
       const image=cache.get(edit.image)||await readImage(edit.image);cache.set(edit.image,image);
       let pixels=pixelCache.get(edit.image);
       if(!pixels){const input=document.createElement('canvas');input.width=image.width;input.height=image.height;const source=input.getContext('2d',{willReadFrequently:true});source.drawImage(image,0,0);pixels=source.getImageData(0,0,image.width,image.height).data;pixelCache.set(edit.image,pixels);}
@@ -60,24 +66,24 @@ function atlasOwners(house) {
 
 async function bakeIndexedAtlas(house,edits,highlight,baseAtlas) {
   const size=house.size,atlas=document.createElement('canvas');atlas.width=atlas.height=size;
-  const ctx=atlas.getContext('2d');ctx.fillStyle='#a6a194';ctx.fillRect(0,0,size,size);
+  const ctx=atlas.getContext('2d');
   if(typeof baseAtlas==='string')baseAtlas=await readImage(baseAtlas);
   if(baseAtlas)ctx.drawImage(baseAtlas,0,0,size,size);
   const output=ctx.getImageData(0,0,size,size),pixels=output.data,owners=atlasOwners(house),images=new Map(),changed=new Set();
   for(const face of house.faces) {
     const edit=edits[face.id];if(baseAtlas&&!edit&&face.id!==highlight)continue;
     let photo,h;
-    if(edit){
+    if(edit&&!edit.color){
       photo=images.get(edit.image);
       if(!photo){const image=await readImage(edit.image),input=document.createElement('canvas');input.width=image.width;input.height=image.height;const c=input.getContext('2d',{willReadFrequently:true});c.drawImage(image,0,0);photo={width:image.width,height:image.height,pixels:c.getImageData(0,0,image.width,image.height).data};images.set(edit.image,photo);}
       if(!edit.mapPoint)h=homography(frameCorners(face),edit.handles);
     }
-    const color=(face.color||[.65,.63,.58]).map(v=>Math.round(v*255));
+    const color=edit?.color?[1,3,5].map(i=>parseInt(edit.color.slice(i,i+2),16)):(face.color||[.65,.63,.58]).map(v=>Math.round(v*255));
     face.members.forEach((member,index)=>{
       changed.add(member+1);const uv=face.atlasTriangles[index],local=face.points[index];
       rasterTriangle(uv,(x,y)=>{
         const at=(y*size+x)*4;if(owners[y*size+x]!==member+1)return;
-        if(!baseAtlas||!edit?.preserve){pixels.set(color,at);pixels[at+3]=255;}
+        if(!baseAtlas||!edit?.preserve){pixels.fill(0,at,at+4);if(edit?.color){pixels.set(color,at);pixels[at+3]=255;}}
         if(photo){
           const weights=barycentric(uv,[x+.5,y+.5]),p=interpolateTriangle(local,weights);
           const world=edit.mapWorldPoint?interpolateTriangle(house.mesh[member].points,weights):undefined;

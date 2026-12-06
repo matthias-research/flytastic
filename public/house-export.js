@@ -11,18 +11,20 @@ export function exportFrame(origin) {
   return [0,1,2].flatMap(i=>[east[i],up[i],south[i],0]).concat([0,0,0,1]);
 }
 
-export function houseGlb(house,textureBytes,mimeType,{name='House',source}={}) {
-  if(!['image/jpeg','image/png'].includes(mimeType))throw Error('GLB textures must be JPEG or PNG.');
-  if(!textureBytes.byteLength)throw Error('The export texture is empty.');
-  const gltf=houseGltf(house,'');
+export function houseGlb(house,textureBytes,mimeType,{name='House',source,colors}={}) {
+  if(textureBytes&&!['image/jpeg','image/png'].includes(mimeType))throw Error('GLB textures must be JPEG or PNG.');
+  if(textureBytes&&!textureBytes.byteLength)throw Error('The export texture is empty.');
+  const textured=Boolean(textureBytes);
+  textureBytes||=new Uint8Array();
+  const gltf=houseGltf(house,textured?'embedded.png':undefined,{colors});
   const geometry=Uint8Array.from(atob(gltf.buffers[0].uri.split(',')[1]),c=>c.charCodeAt(0));
   const aligned=n=>(n+3)&~3,textureOffset=aligned(geometry.length),binLength=textureOffset+textureBytes.length;
   gltf.asset.generator='Flytastic';
   gltf.nodes[0]={mesh:0,name,matrix:exportFrame(house.origin)};
   gltf.extras={ecefOrigin:house.origin,units:'metres',...(source?{source}:{})};
   gltf.buffers=[{byteLength:binLength}];
-  gltf.images=[{bufferView:gltf.bufferViews.length,mimeType}];
-  gltf.bufferViews.push({buffer:0,byteOffset:textureOffset,byteLength:textureBytes.length});
+  if(textured){gltf.images=[{bufferView:gltf.bufferViews.length,mimeType}];
+  gltf.bufferViews.push({buffer:0,byteOffset:textureOffset,byteLength:textureBytes.length});}
   const json=new TextEncoder().encode(JSON.stringify(gltf)),jsonLength=aligned(json.length),binaryLength=aligned(binLength);
   const bytes=new Uint8Array(12+8+jsonLength+8+binaryLength),header=new DataView(bytes.buffer);
   header.setUint32(0,0x46546c67,true);header.setUint32(4,2,true);header.setUint32(8,bytes.length,true);

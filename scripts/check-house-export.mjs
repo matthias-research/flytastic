@@ -9,9 +9,9 @@ await mkdir(directory,{recursive:true});let server,browser,logs='';
 function parse(bytes) {
   assert.equal(bytes.readUInt32LE(0),0x46546c67);assert.equal(bytes.readUInt32LE(4),2);assert.equal(bytes.readUInt32LE(8),bytes.length);
   const length=bytes.readUInt32LE(12),gltf=JSON.parse(bytes.subarray(20,20+length).toString()),bin=bytes.subarray(28+length);
-  const image=gltf.bufferViews[gltf.images[0].bufferView];
-  assert.ok(!gltf.buffers[0].uri&&!gltf.images[0].uri);
-  return {gltf,image:bin.subarray(image.byteOffset,image.byteOffset+image.byteLength)};
+  const image=gltf.images&&gltf.bufferViews[gltf.images[0].bufferView];
+  assert.ok(!gltf.buffers[0].uri&&!gltf.images?.[0].uri);
+  return {gltf,image:image?bin.subarray(image.byteOffset,image.byteOffset+image.byteLength):undefined};
 }
 try {
   if(!process.env.FLYTASTIC_DEPLOYMENT_URL){
@@ -30,14 +30,14 @@ try {
   }
   const initial=await download('initial.glb'),parsed=parse(initial);
   assert.equal(parsed.gltf.accessors[0].count,await page.evaluate(()=>window.houseWorkshop.state.house.mesh.length*3));
-  assert.equal(parsed.gltf.images[0].mimeType,'image/jpeg');assert.equal(parsed.image.readUInt16BE(0),0xffd8);
+  assert.equal(parsed.gltf.images,undefined);assert.equal(parsed.gltf.meshes[0].primitives[0].attributes.TEXCOORD_0,undefined);
   const png=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=640;c.height=480;const ctx=c.getContext('2d');ctx.fillStyle='#26c9a3';ctx.fillRect(0,0,640,480);return c.toDataURL().split(',')[1];});
   await page.setInputFiles('#photo',{name:'facade.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});await page.waitForFunction(()=>!document.querySelector('#set').disabled);
   const unapplied=parse(await download('unapplied.glb'));assert.deepEqual(unapplied.image,parsed.image,'Unapplied photo alignment is excluded');
   await page.locator('#set').click();await page.waitForFunction(()=>window.houseWorkshop.state.stagedFaces.length>0&&!document.querySelector('#download-glb').disabled);
   const staged=await download('staged.glb'),stagedParsed=parse(staged);assert.equal(stagedParsed.gltf.images[0].mimeType,'image/png');
-  const expected=await page.evaluate(()=>window.houseWorkshop.state.workingTexture.toDataURL('image/png').split(',')[1]);
-  assert.deepEqual(stagedParsed.image,Buffer.from(expected,'base64'),'The export includes the exact current Set texture');assert.equal(saves,0,'Export never saves or publishes a texture');
+  const expected=await page.evaluate(async()=>{const {flattenAtlas}=await import('/house-atlas.js'),s=window.houseWorkshop.state;return (await flattenAtlas(s.house,s.workingTexture,s.colors)).toDataURL('image/png').split(',')[1];});
+  assert.deepEqual(stagedParsed.image,Buffer.from(expected,'base64'),'The export includes the current photo texture over the house colors');assert.equal(saves,0,'Export never saves or publishes a texture');
   const reload=await page.evaluate(async data=>{
     const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0)),url=URL.createObjectURL(new Blob([bytes],{type:'model/gltf-binary'}));
     const viewer=window.houseWorkshop.viewer;let model;

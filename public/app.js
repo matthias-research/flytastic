@@ -12,6 +12,7 @@ const $=id=>document.getElementById(id),surface=$('viewport'),params=new URLSear
 const modelId=params.get('model')==='swisstopo'?'swisstopo':params.get('model')==='original'?'original':$('model').value;
 let flattened=params.get('flattened')!=='0';
 let nearDetail=params.get('detail')!=='0';
+let ambientOcclusion=params.get('ao')!=='0',materialDetail=params.get('materials')!=='0';
 let detailSurface=params.get('detailSurface')==='1';
 const housePercent=(key,max)=>params.has(key)&&Number.isFinite(+params.get(key))?clamp(Math.round(+params.get(key)),0,max):100;
 let houseAppearance={lights:housePercent('houseLights',300)/100,ambient:housePercent('houseAmbient',200)/100,
@@ -48,6 +49,7 @@ function switchView(target,flat=flattened) {
 $('model').value=modelId;$('flattened').checked=flattened;
 $('swisstopo-settings').hidden=modelId!=='swisstopo';
 $('near-detail').checked=nearDetail;
+$('ambient-occlusion').checked=ambientOcclusion;$('building-materials').checked=materialDetail;
 $('detail-surface').checked=detailSurface;$('detail-surface-label').hidden=$('detail-surface-note').hidden=!nearDetail;
 $('house-debug').hidden=!nearDetail;
 function updateHouseAppearance(save=false) {
@@ -67,6 +69,14 @@ for(const [id,key] of [['house-lights','lights'],['house-ambient','ambient'],['h
   $(id).onchange=()=>updateHouseAppearance(true);
 }
 $('house-appearance-reset').onclick=()=>{houseAppearance={lights:1,ambient:1,walls:'#a6a194'};updateHouseAppearance(true);};
+$('ambient-occlusion').onchange=()=>{
+  ambientOcclusion=$('ambient-occlusion').checked;renderer.setAmbientOcclusion(ambientOcclusion);
+  const url=new URL(location.href);url.searchParams.set('ao',ambientOcclusion?'1':'0');history.replaceState(null,'',url);
+};
+$('building-materials').onchange=()=>{
+  materialDetail=$('building-materials').checked;renderer.setMaterialDetail(materialDetail);
+  const url=new URL(location.href);url.searchParams.set('materials',materialDetail?'1':'0');history.replaceState(null,'',url);
+};
 if(modelId==='swisstopo'&&nearDetail)$('flattened').checked=!detailSurface;
 $('near-detail').onchange=()=>{
   nearDetail=$('near-detail').checked;renderer.setNearDetail(nearDetail,detailSurface);
@@ -259,6 +269,12 @@ async function boot() {
   const module=modelId==='original'?await import('./renderers/flytastic.js'):await import('./renderers/cesium.js');
   renderer=module.createRenderer({canvas:$('scene'),host:$('cesium-scene'),credits:$('renderer-credits')});await renderer.init({model,flattened});
   updateHouseAppearance();
+  if(modelId==='swisstopo'){
+    renderer.setAmbientOcclusion(ambientOcclusion);renderer.setMaterialDetail(materialDetail);
+    $('ambient-occlusion').disabled=!renderer.ambientOcclusion.supported;
+    $('ambient-occlusion').checked=renderer.ambientOcclusion.enabled;
+    $('building-materials').disabled=false;
+  }
   if(modelId==='swisstopo'&&nearDetail)renderer.setNearDetail(true,detailSurface);
   updateWinter();
   $('winter').disabled=$('snow-line').disabled=false;

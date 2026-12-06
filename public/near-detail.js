@@ -1,3 +1,5 @@
+import {houseColorUniforms,houseColorFragment} from './house-colors.js';
+import {buildingNoiseTexture,BUILDING_FINISH_GLSL,BUILDING_LIGHTING_GLSL} from './building-appearance.js';
 import {DETAIL,TILE_DETAIL,detailNear,regionDistance} from './near-detail-policy.js';
 import {createDetailShaderWarmup} from './near-detail-shaders.js';
 import {createHouseTextures} from './house-textures.js';
@@ -7,11 +9,13 @@ function wallColor(C,value) {
   const color=C.Color.fromCssColorString(value);return new C.Cartesian3(color.red,color.green,color.blue);
 }
 const emptyCell=C=>new C.Cartesian4(1,1,-1,-1);
-function makeShader(C,kind,appearance,terrain) {
+function makeShader(C,kind,appearance,terrain,houseRecord,materialDetail=true) {
   const clips=terrain?.clips();
   return new C.CustomShader({lightingModel:C.LightingModel.UNLIT,
-    uniforms:{u_ready:{type:C.UniformType.FLOAT,value:0},u_age:{type:C.UniformType.FLOAT,value:0},
+    uniforms:{...(kind==='textured'?houseColorUniforms(C,houseRecord.house,houseRecord.colors,Boolean(houseRecord.atlas)):{}),u_ready:{type:C.UniformType.FLOAT,value:0},u_age:{type:C.UniformType.FLOAT,value:0},
       ...(kind!=='trees'?{
+        u_buildingNoise:{type:C.UniformType.SAMPLER_2D,value:buildingNoiseTexture(C)},
+        u_materialDetail:{type:C.UniformType.FLOAT,value:materialDetail?1:0},
         u_houseLights:{type:C.UniformType.FLOAT,value:appearance.lights},
         u_houseAmbient:{type:C.UniformType.FLOAT,value:appearance.ambient},
         u_houseWalls:{type:C.UniformType.VEC3,value:wallColor(C,appearance.walls)},
@@ -22,6 +26,7 @@ function makeShader(C,kind,appearance,terrain) {
         ...Object.fromEntries(Array.from({length:TILE_DETAIL.maxGroups*4},(_,i)=>[`u_tile${i}`,{type:C.UniformType.VEC4,value:clips.rectangles[i]||emptyCell(C)}])),
       }:{})},
     fragmentShaderText:`
+      ${kind!=='trees'?BUILDING_FINISH_GLSL+BUILDING_LIGHTING_GLSL:''}
       ${terrain?'bool inDetailTile(vec2 p,vec4 r){return p.x>=r.x&&p.y>=r.y&&p.x<=r.z&&p.y<=r.w;}':''}
       void fragmentMain(FragmentInput fsInput,inout czm_modelMaterial material) {
         vec3 world=(czm_inverseView*vec4(fsInput.attributes.positionEC,1.0)).xyz;
@@ -39,21 +44,31 @@ function makeShader(C,kind,appearance,terrain) {
         if(feature.color.a<0.01)discard;
         tint=feature.color.rgb;
         #endif
+        ${kind==='textured'?`float untextured=1.0-material.alpha*u_photoTexture;\n${houseColorFragment}`:''}
         vec3 color=${kind==='textured'?'material.diffuse':'tint'};
         ${kind==='houses'?`bool roof=material.diffuse.r>material.diffuse.g*1.5;
         if(!roof)color=u_houseWalls;`:''}
         vec3 normal=normalize(mat3(czm_inverseView)*fsInput.attributes.normalEC);
         vec3 up=normalize(world),east=normalize(cross(vec3(0,0,1),up)),north=cross(up,east);
         vec3 local=vec3(dot(normal,east),dot(normal,north),dot(normal,up));
-        ${kind!=='trees'?`// Equal lights from opposite horizontal directions, both above ground.
-        float shade=0.72*u_houseAmbient+u_houseLights*(
-                         0.18*max(dot(local,normalize(vec3(.4,-.8,.6))),0.0)
-                        +0.18*max(dot(local,normalize(vec3(-.4,.8,.6))),0.0)
-                        +0.02*max(local.z,0.0));`:
+        ${kind!=='trees'?`
+        float shade=buildingLight(local,u_houseAmbient,u_houseLights);
+        vec3 offset=mat3(czm_model)*fsInput.attributes.positionMC;
+        vec3 surfacePosition=vec3(dot(offset,east),dot(offset,north),dot(offset,up));
+        float finish=1.0;
+        if(u_materialDetail>0.5${kind==='textured'?'&&untextured>0.001':''}){
+          float distanceToEye=length(fsInput.attributes.positionEC);
+          finish=abs(local.z)<0.3?facadeFinish(surfacePosition,local,distanceToEye):roofFinish(surfacePosition.xy,distanceToEye);
+          ${kind==='textured'?'finish=mix(1.0,finish,untextured);':''}
+        }`:
         'float shade=0.72+0.22*max(dot(local,normalize(vec3(.4,-.8,.6))),0.0)+0.06*max(local.z,0.0);'}
         // HIGHLIGHT preserves the source red/yellow roof classification above.
         // Undo Cesium's later feature multiplication (same pinned adapter as SwissExplorer).
-        ${kind==='textured'?'material.diffuse=color*shade;':`#ifdef HDR
+        ${kind==='textured'?'material.diffuse=color*shade*finish;':kind==='houses'?`#ifdef HDR
+        material.diffuse=czm_srgbToLinear(color*finish)*shade/max(czm_gammaCorrect(tint),vec3(0.0001));
+        #else
+        material.diffuse=czm_srgbToLinear(color*finish/max(tint,vec3(0.0001)))*shade;
+        #endif`:`#ifdef HDR
         material.diffuse=czm_srgbToLinear(color*shade)/max(czm_gammaCorrect(tint),vec3(0.0001));
         #else
         material.diffuse=czm_srgbToLinear(color*shade/max(tint,vec3(0.0001)));
@@ -65,11 +80,11 @@ const leaves=content=>content.innerContents?.length?content.innerContents.flatMa
 
 // This adapter owns every request, worker, primitive, callback and Blob it adds.
 // It never changes Cesium prototypes or the global request scheduler.
-export function createNearDetail(C,viewer,{workerFactory=()=>new Worker(new URL('./near-detail-worker.js',import.meta.url),{type:'module',credentials:'same-origin'}),warmupFactory=createDetailShaderWarmup,terrain,excludeHouse}={}) {
+export function createNearDetail(C,viewer,{workerFactory=()=>new Worker(new URL('./near-detail-worker.js',import.meta.url),{type:'module',credentials:'same-origin'}),warmupFactory=createDetailShaderWarmup,terrain,excludeHouse,materialDetail=true}={}) {
   const entries=new Map(),failed=new Map();
   const appearance={lights:1,ambient:1,walls:'#a6a194'};
   const warmup=warmupFactory(C,viewer);
-  const textures=createHouseTextures(C,viewer,()=>makeShader(C,'textured',appearance,terrain),warmup,excludeHouse);
+  const textures=createHouseTextures(C,viewer,record=>makeShader(C,'textured',appearance,terrain,record,materialDetail),warmup,excludeHouse);
   let worker,disposed=false,active=false,selection=0,job=0,busy,center,lastNow=0,nextSelect=0,nextAdmission=0,cooldown=0;
   let selected=[],selecting=false,error='',completed=0,cached=0,failures=0,clearance,stage='waiting';
   let requestedGroupKey='',selectedGroupKey='',clipSignature='';
@@ -130,7 +145,7 @@ export function createNearDetail(C,viewer,{workerFactory=()=>new Worker(new URL(
     };
   }
   async function install(entry) {
-    const tile=entry.tile;entry.shader=makeShader(C,tile.kind,appearance,terrain);
+    const tile=entry.tile;entry.shader=makeShader(C,tile.kind,appearance,terrain,undefined,materialDetail);
     entry.ibl=new C.ImageBasedLighting({imageBasedLightingFactor:new C.Cartesian2(0,0)});
     // These models use our UNLIT photo shader. Cesium 1.146 otherwise generates
     // an unused BRDF lookup texture even when both IBL factors are zero, forcing
@@ -186,6 +201,10 @@ export function createNearDetail(C,viewer,{workerFactory=()=>new Worker(new URL(
         }
       }
       return customSource;
+    },
+    setMaterialDetail(enabled){
+      materialDetail=Boolean(enabled);
+      for(const entry of entries.values())if(entry.tile.kind==='houses')for(const shader of [entry.shader,...(entry.customModels||[]).map(m=>m.shader)].filter(s=>s&&!s.isDestroyed()))shader.setUniform('u_materialDetail',materialDetail?1:0);
     },
     setHouseAppearance(settings) {
       if(disposed)return;

@@ -43,7 +43,8 @@ try {
   const photoResponse=await harness.fetch(new URL(uploadedPhoto.body.url,url));
   assert.equal(photoResponse.status,200);assert.equal(photoResponse.headers.get('Cache-Control'),'no-store');
   assert.deepEqual(Buffer.from(await photoResponse.arrayBuffer()),jpeg(7));
-  const save=(baseRevision,marker,options)=>send(`/${id}/save`,{source,house,faces:house.faces.map(f=>f.id),baseRevision,atlas:'data:image/jpeg;base64,'+jpeg(marker).toString('base64')},options);
+  const png=marker=>{const bytes=Buffer.alloc(34);Buffer.from('89504e470d0a1a0a','hex').copy(bytes);bytes.writeUInt32BE(13,8);bytes.write('IHDR',12);bytes.writeUInt32BE(4096,16);bytes.writeUInt32BE(4096,20);bytes[24]=8;bytes[25]=6;bytes[33]=marker;return bytes;};
+  const save=(baseRevision,marker,options)=>send(`/${id}/save`,{source,house,faces:house.faces.map(f=>f.id),baseRevision,atlas:'data:image/png;base64,'+png(marker).toString('base64')},options);
   let saved=await save(0,1);assert.equal(saved.status,200,JSON.stringify(saved.body));
   assert.equal((await send(`/${id}/publish`,{revision:1,baseRevision:1})).status,403);
   assert.equal((await send('/owner/login',{key:'wrong'})).status,401);
@@ -72,7 +73,7 @@ try {
   const complexSource={...source,feature:2},complexTriangles=curvedHouse(),complexHouse=compactHouse(await optimizeHouse(complexTriangles,{budgetMs:0}));
   const complexId=createHash('sha256').update(sourceKey(complexSource)).digest('hex');
   const prepared=await send('/prepare',{source:complexSource,triangles:complexTriangles,house:complexHouse});assert.equal(prepared.status,200,JSON.stringify(prepared.body));
-  const complexSaved=await send(`/${complexId}/save`,{source:complexSource,house:complexHouse,faces:complexHouse.faces.map(f=>f.id),baseRevision:0,atlas:'data:image/jpeg;base64,'+jpeg(4).toString('base64')});
+  const complexSaved=await send(`/${complexId}/save`,{source:complexSource,house:complexHouse,faces:complexHouse.faces.map(f=>f.id),baseRevision:0,atlas:'data:image/png;base64,'+png(4).toString('base64')});
   assert.equal(complexSaved.status,200,JSON.stringify(complexSaved.body));
   await worker.evictDurableObject('TEXTURES',{name:'main'});
   const complexReloaded=await send(`/${complexId}`);assert.equal(complexReloaded.status,200);assert.deepEqual(complexReloaded.body.house.uvIndices,complexHouse.uvIndices);assert.equal(complexReloaded.body.house.faces.length,2346);
@@ -93,6 +94,11 @@ try {
   catch(error){console.error('Editor status:',await page.locator('#status').textContent(),'Browser errors:',errors);throw error;}
   assert.equal(await page.locator('#faces option').count(),6);
   assert.equal(await page.evaluate(()=>window.houseWorkshop.state.house.version),4);
+  assert.equal(await page.evaluate(()=>window.houseWorkshop.state.house.uvs),undefined);
+  const photo=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=c.height=256;c.getContext('2d').fillRect(0,0,256,256);return c.toDataURL().split(',')[1];});
+  await page.setInputFiles('#photo',{name:'photo.png',mimeType:'image/png',buffer:Buffer.from(photo,'base64')});
+  await page.waitForFunction(()=>!document.getElementById('set').disabled);await page.click('#set');
+  await page.waitForFunction(()=>window.houseWorkshop.state.workingTexture&&!document.getElementById('save').disabled,null,{timeout:90000});
   assert.ok((await page.evaluate(()=>window.houseWorkshop.state.house.optimization.coverage))>.3);
   assert.deepEqual(errors,[]);
   console.log('Hosted editor browser check passed: browser worker prepared a high-quality six-face layout and rendered its preview.');

@@ -87,7 +87,7 @@ async function saveAndExit(page,revision){
   assert.deepEqual(uploads.at(-1).faces,faces,'Only explicitly Set faces are uploaded');const saved=await record(id);assert.equal(saved.revision,revision);return saved;
 }
 async function samples(page,which,ids){return page.evaluate(async({which,ids})=>{
-  const s=window.houseWorkshop.state,{faceToAtlas}=await import('/house-geometry.js');let canvas=s.workingTexture;
+  const s=window.houseWorkshop.state,{faceToAtlas}=await import('/house-geometry.js');if(which==='opening'&&!s.openingTexture)return ids.map(()=>Array.from({length:3},()=>[0,0,0,0]));let canvas=s.workingTexture;
   if(which!=='working'){const image=new Image();image.src=which==='opening'?s.openingTexture:s.record.atlas;await image.decode();canvas=document.createElement('canvas');canvas.width=image.width;canvas.height=image.height;canvas.getContext('2d').drawImage(image,0,0);}
   const ctx=canvas.getContext('2d'),scale=canvas.width/s.house.size;
   return ids.map(id=>{const face=s.house.faces.find(f=>f.id===id);return [[1/3,1/3,1/3],[.6,.2,.2],[.2,.6,.2]].map(weights=>{const p=[0,1].map(i=>face.points[0].reduce((n,p,j)=>n+p[i]*weights[j],0)),q=faceToAtlas(face,p);return [...ctx.getImageData(Math.floor(q[0]*scale),Math.floor(q[1]*scale),1,1).data];});});
@@ -100,7 +100,7 @@ try{
   const initial=await page.evaluate(()=>({id:window.houseWorkshop.state.id,house:window.houseWorkshop.state.house,face:window.houseWorkshop.state.faceId})),id=initial.id,allFaces=initial.house.faces.map(f=>f.id);
   assert.equal(initial.house.size,4096);assert.equal(await page.locator('.cesium-viewer').count(),1);
   assert.equal(await page.locator('#mode-house,#mode-side,#preview').count(),0);
-  assert.deepEqual(await page.locator('.actions').locator('button,a').allTextContents(),['Kamera','Datei','Hausfotos','Set','Speichern','Verwerfen']);
+  assert.deepEqual(await page.locator('.actions').locator('button,a').allTextContents(),['Kamera','Datei','Hausfotos','Set texture','From face','Set color','Pick','Speichern','Verwerfen']);
   assert.equal(await page.locator('#set').isDisabled(),true);assert.equal(await page.locator('#save').isDisabled(),true);
   assert.equal(await page.evaluate(()=>window.houseWorkshop.state.views.selectedFace),initial.face);
   await loadPhoto(page);assert.equal(await page.locator('#save').isDisabled(),true,'A photo alone is not saved until Set');

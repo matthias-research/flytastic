@@ -4,6 +4,7 @@ import { createSurfaceProvider } from '../surface-provider.js';
 import { createFlightTerrain } from '../flight-terrain.js';
 import { snowGLSL } from '../snow.js';
 import { withTerrainNormals } from '../terrain-normals.js';
+import {configureAmbientOcclusion} from '../ambient-occlusion.js';
 
 let cesiumReady;
 function loadCesium() {
@@ -24,6 +25,7 @@ export function createRenderer({canvas,host,credits}) {
   let detail,detailEnabled=false,detailGeneration=0,detailError='',disposed=false;
   let detailSurface=false,detailTerrain;
   let houseAppearance={lights:1,ambient:1,walls:'#a6a194'};
+  let occlusion,materialDetail=true;
   function applyTerrain() {
     const flat=detailEnabled?!detailSurface:flattened;
     if(!flat&&!surfaceProvider)surfaceProvider=withTerrainNormals(C,createSurfaceProvider(C,base));
@@ -63,6 +65,7 @@ export function createRenderer({canvas,host,credits}) {
         skyBox:false,skyAtmosphere:false,
       });
       viewer.scene.screenSpaceCameraController.enableInputs=false;
+      occlusion=configureAmbientOcclusion(C,viewer,{enabled:new URLSearchParams(location.search).get('ao')!=='0'});
       viewer.scene.backgroundColor=new C.Color(.56,.68,.73,1);
       viewer.scene.globe.baseColor=new C.Color(.56,.68,.73,1);
       viewer.scene.globe.depthTestAgainstTerrain=true;
@@ -118,11 +121,14 @@ export function createRenderer({canvas,host,credits}) {
       Promise.all([import('../near-detail.js'),detailSurface?import('../tile-detail-terrain.js'):null]).then(([module,surfaceModule])=>{
         if(!disposed&&detailEnabled&&generation===detailGeneration){
           if(surfaceModule){detailTerrain=surfaceModule.createTileDetailTerrain(C,viewer,base,surfaceProvider);applyTerrain();}
-          detail=module.createNearDetail(C,viewer,{terrain:detailTerrain});detail.setHouseAppearance(houseAppearance);
+          detail=module.createNearDetail(C,viewer,{terrain:detailTerrain,materialDetail});detail.setHouseAppearance(houseAppearance);
         }
       }).catch(e=>{if(generation===detailGeneration)detailError=e.message;});
     },
     setHouseAppearance(settings) {houseAppearance={...houseAppearance,...settings};detail?.setHouseAppearance(houseAppearance);},
+    setMaterialDetail(enabled){materialDetail=Boolean(enabled);detail?.setMaterialDetail(materialDetail);},
+    setAmbientOcclusion(enabled){occlusion?.setEnabled(enabled);},
+    get ambientOcclusion(){return occlusion?.status;},
     highlightHouse(triangles) {
       viewer.entities.removeById('selected-house');
       for(const entity of [...viewer.entities.values])if(entity.id.startsWith('selected-house:'))viewer.entities.remove(entity);
@@ -176,7 +182,7 @@ export function createRenderer({canvas,host,credits}) {
       if(gl&&now-lastGlCheck>1000){glError=gl.getError();lastGlCheck=now;}
       return {renderer:'cesium',tiles:undefined,triangles:undefined,loading,error:renderError||[...errors.values()].join('; '),glError,
         description:`Cesium · ${(detailEnabled?!detailSurface:flattened)?'ground only':'roofs and canopies'}${detailEnabled?' · near detail':''} · ${loading?'loading':'ready'}`,providerErrors,surface:surfaceProvider?{...surfaceProvider.stats}:undefined,
-        nearDetail:detail?.status??{enabled:detailEnabled,active:false,error:detailError},effectiveFlattened:detailEnabled?!detailSurface:flattened,detailSurface};
+        nearDetail:detail?.status??{enabled:detailEnabled,active:false,error:detailError},ambientOcclusion:occlusion?.status,materialDetail,effectiveFlattened:detailEnabled?!detailSurface:flattened,detailSurface};
     },
     diagnostics() {
       const gl=viewer.canvas.getContext('webgl2'),ext=gl?.getExtension('WEBGL_debug_renderer_info');

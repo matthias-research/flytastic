@@ -1,35 +1,55 @@
+import {houseColorUniforms,houseColorFragment,faceColorTexture} from './house-colors.js';
 import {loadHouseModel} from './house-geometry.js';
 import {projectHouse,facingFaces,drawSilhouette,visibleProjectedEdges,drawVisibleEdges} from './house-projection.js';
-import {TERRAIN_URL} from './models.js';
-import {withTerrainNormals} from './terrain-normals.js';
-import {createNearDetail} from './near-detail.js';
+import {configureAmbientOcclusion} from './ambient-occlusion.js';
+import {buildingNoiseTexture,BUILDING_FINISH_GLSL,BUILDING_LIGHTING_GLSL} from './building-appearance.js';
 
-// The editor owns one viewer: a house in its actual surroundings.
+// The editor owns one viewer containing only the selected building.
 export function createHouseViews(C,landscape) {
   C.Ion.defaultAccessToken='';
   const $=id=>document.getElementById(id),removers=[];
-  let house,frame,sphere,initial,detail,model,modelVersion=0,disposed=false,started=false,error='',lastPose=[],buildingId;
-  let projection,onProjection,selectedFaces=[],textureRevision=0;
+  const occlusion=configureAmbientOcclusion(C,landscape,{enabled:new URLSearchParams(location.search).get('ao')!=='0'});
+  let house,frame,sphere,initial,model,modelVersion=0,disposed=false,error='',lastPose=[],buildingId;
+  let projection,onProjection,selectedFaces=[],textureRevision=0,colors={};
+  const faceIndices=new WeakMap();
   const selectionTexture=ids=>{
     const pixels=new Uint8Array(1024*64*4);
-    for(const id of ids){const index=house.faces.findIndex(f=>f.id===id);if(index>=0)pixels[index*4]=255;}
+    if(house){
+      let indices=faceIndices.get(house);
+      if(!indices){indices=new Map(house.faces.map((f,i)=>[f.id,i]));faceIndices.set(house,indices);}
+      for(const id of ids){const index=indices.get(id);if(index!==undefined)pixels[index*4]=255;}
+    }
     return new C.TextureUniform({typedArray:pixels,width:1024,height:64,repeat:false,minificationFilter:C.TextureMinificationFilter.NEAREST,magnificationFilter:C.TextureMagnificationFilter.NEAREST});
   };
   const overlay=document.createElement('canvas');overlay.id='house-silhouette';document.querySelector('.building').append(overlay);
   const selectionShader=new C.CustomShader({
     lightingModel:C.LightingModel.UNLIT,
-    uniforms:{u_selectedFaces:{type:C.UniformType.SAMPLER_2D,value:selectionTexture([])}},
-    fragmentShaderText:`void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
+    uniforms:{...houseColorUniforms(C),u_buildingNoise:{type:C.UniformType.SAMPLER_2D,value:buildingNoiseTexture(C)},u_selectedFaces:{type:C.UniformType.SAMPLER_2D,value:selectionTexture([])}},
+    fragmentShaderText:`${BUILDING_LIGHTING_GLSL}${BUILDING_FINISH_GLSL}
+    void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
+      float untextured=1.0-material.alpha*u_photoTexture;
+      ${houseColorFragment}
+      vec3 world=(czm_inverseView*vec4(fsInput.attributes.positionEC,1.0)).xyz;
+      vec3 up=normalize(world),east=normalize(cross(vec3(0,0,1),up)),north=cross(up,east);
+      vec3 normal=normalize(mat3(czm_inverseView)*fsInput.attributes.normalEC);
+      vec3 local=vec3(dot(normal,east),dot(normal,north),dot(normal,up));
+      float finish=1.0;
+      if(untextured>0.001){
+        vec3 offset=mat3(czm_model)*fsInput.attributes.positionMC;
+        vec3 p=vec3(dot(offset,east),dot(offset,north),dot(offset,up));
+        finish=abs(local.z)<0.3?facadeFinish(p,local,length(fsInput.attributes.positionEC)):roofFinish(p.xy,length(fsInput.attributes.positionEC));
+      }
+      material.diffuse*=buildingLight(local,1.0,1.0)*mix(1.0,finish,untextured);
       float faceId = floor(fsInput.attributes.preview_face + 0.5);
       if (texture(u_selectedFaces, vec2((mod(faceId, 1024.0) + 0.5) / 1024.0, (floor(faceId / 1024.0) + 0.5) / 64.0)).r > 0.5)
         material.diffuse = mix(material.diffuse, czm_srgbToLinear(vec3(1.0,0.42,0.06)), 0.18);
     }`,
   });
   landscape.scene.backgroundColor=C.Color.fromCssColorString('#223b44');
-  landscape.scene.globe.baseColor=C.Color.fromCssColorString('#4a6266');
-  landscape.scene.globe.depthTestAgainstTerrain=true;
-  landscape.scene.globe.maximumScreenSpaceError=2;
-  landscape.scene.globe.tileCacheSize=128;
+  landscape.scene.globe.show=false;
+  landscape.imageryLayers.removeAll();
+  if(landscape.scene.sun)landscape.scene.sun.show=false;
+  if(landscape.scene.moon)landscape.scene.moon.show=false;
   landscape.scene.screenSpaceCameraController.minimumZoomDistance=1;
   landscape.scene.screenSpaceCameraController.enableCollisionDetection=false;
   try {
@@ -97,24 +117,6 @@ export function createHouseViews(C,landscape) {
   const updateOrientation=()=>divider.setAttribute('aria-orientation',orientation.matches?'horizontal':'vertical');
   orientation.addEventListener('change',updateOrientation);updateOrientation();
   removers.push(()=>orientation.removeEventListener('change',updateOrientation));
-  async function surroundings(source) {
-    if(source.tile.url.endsWith('/demo.b3dm')){landscape.scene.globe.show=false;$('landscape-status').textContent='Demohaus';return;}
-    $('landscape-status').textContent='Landschaft wird geladen …';
-    landscape.imageryLayers.addImageryProvider(new C.UrlTemplateImageryProvider({url:'https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swissimage/default/current/3857/{z}/{x}/{y}.jpeg',
-      tilingScheme:new C.WebMercatorTilingScheme(),maximumLevel:16,rectangle:C.Rectangle.fromDegrees(5.140242,45.398181,11.47757,48.230651),credit:'© swisstopo'}));
-    try {
-      const terrain=withTerrainNormals(C,await C.CesiumTerrainProvider.fromUrl(TERRAIN_URL,{credit:'© swisstopo',requestVertexNormals:true}));
-      if(disposed)return;landscape.terrainProvider=terrain;
-      detail=createNearDetail(C,landscape,{excludeHouse:source});
-      removers.push(landscape.scene.preUpdate.addEventListener(()=>{
-        if(!detail)return;
-        try {
-          detail.frame(performance.now());const state=detail.status;
-          $('landscape-status').textContent=state.error?'Einige Gebäude nicht verfügbar':state.readyTiles?'© swisstopo':state.active?'Gebäude werden geladen …':'© swisstopo';
-        }catch{detail.dispose();detail=undefined;$('landscape-status').textContent='Umgebung nicht verfügbar';}
-      }));
-    }catch{if(!disposed)$('landscape-status').textContent='Umgebung nicht verfügbar · Haus bleibt bearbeitbar';}
-  }
   return {
     landscape,
     start(next,source,id,launchView) {
@@ -122,19 +124,26 @@ export function createHouseViews(C,landscape) {
       try{initial=launchView||JSON.parse(sessionStorage.getItem(`house-view:${id}`));}catch{initial=launchView;}
       const points=house.mesh.flatMap(t=>t.points.map(p=>new C.Cartesian3(...p.map((v,i)=>v+house.origin[i]))));
       sphere=C.BoundingSphere.fromPoints(points);frame=C.Transforms.eastNorthUpToFixedFrame(sphere.center);reset();
-      if(!started){started=true;surroundings(source);}
+      $('landscape-status').textContent='Selected building';
     },
     outline(geometry=house) {house=geometry;updateProjection();},
     set onProjection(callback){onProjection=callback;},
     get projection(){return projection;},
     selectFaces(ids){selectedFaces=ids;selectionShader.setUniform('u_selectedFaces',selectionTexture(ids));updateProjection(false);landscape.scene.requestRender();},
+    setColors(next){
+      colors={...next};
+      selectionShader.setUniform('u_faceColors',faceColorTexture(C,house,colors));
+      landscape.scene.requestRender();
+    },
     async preview(next,image) {
-      const version=++modelVersion,nextModel=await loadHouseModel(C,landscape,next,image,{previewFaceIds:true,customShader:selectionShader});
+      selectionShader.setUniform('u_photoTexture',image?1:0);
+      selectionShader.setUniform('u_faceColors',faceColorTexture(C,next,colors));
+      const version=++modelVersion,nextModel=await loadHouseModel(C,landscape,next,image,{previewFaceIds:true,colors,customShader:selectionShader});
       if(disposed||version!==modelVersion){if(!landscape.isDestroyed())landscape.scene.primitives.remove(nextModel);return;}
       if(model)landscape.scene.primitives.remove(model);model=nextModel;textureRevision++;
     },
     reset,
-    get state(){return {detail:detail?.status,error,modelReady:Boolean(model?.ready),textureRevision,selectedFace:selectedFaces.at(-1),selectedFaces:[...selectedFaces],projectedFaces:projection?facingFaces(house,projection).map(f=>f.id):[]};},
-    dispose(){disposed=true;modelVersion++;for(const remove of removers)remove();detail?.dispose();if(model)landscape.scene.primitives.remove(model);selectionShader.destroy();},
+    get state(){return {error,ambientOcclusion:occlusion.status,modelReady:Boolean(model?.ready),textureRevision,selectedFace:selectedFaces.at(-1),selectedFaces:[...selectedFaces],projectedFaces:projection?facingFaces(house,projection).map(f=>f.id):[]};},
+    dispose(){disposed=true;modelVersion++;for(const remove of removers)remove();if(model)landscape.scene.primitives.remove(model);selectionShader.destroy();},
   };
 }
