@@ -106,8 +106,16 @@ export function createViewDetail(C,viewer,{enabled=true,materialDetail=true}={})
       }
     },
     setMaterialDetail(value){materialDetail=Boolean(value);for(const root of roots)if(root.kind==='houses')root.shader.setUniform('u_materialDetail',materialDetail?1:0);for(const entry of entries.values())for(const m of entry.customModels)if(!m.shader.isDestroyed())m.shader.setUniform('u_materialDetail',materialDetail?1:0);},
+    *houseParts(radius){
+      if(!visible||!enabled)return;
+      for(const [tile,entry] of entries){
+        if(entry.tile.kind!=='houses'||entry.visibleFrame!==frameNumber||!entry.ready||!entry.gpuReady)continue;
+        const sphere=tile.boundingSphere;
+        if(C.Cartesian3.distance(viewer.camera.positionWC,sphere.center)<=sphere.radius+radius)yield* entry.parts;
+      }
+    },
     pickHouse(x,y){
-      const picked=viewer.scene.pick(new C.Cartesian2(x,y)),custom=picked?.id?.houseSource;
+      const hit=viewer.scene.pick(new C.Cartesian2(x,y)),picked=hit?.id?.houseFeature??hit,custom=picked?.id?.houseSource;
       for(const entry of entries.values())if(entry.tile.kind==='houses'){
         const part=custom&&sameHouseTile({tile:entry.tile},custom)?custom.part:entry.parts.indexOf(picked?.content),feature=custom?custom.feature:picked?.featureId;
         if(part>=0&&Number.isInteger(feature)){

@@ -50,6 +50,8 @@
       <label class="checkbox-label"><input id="flattened" type="checkbox" checked disabled> Gelände ohne Dächer</label>
       <p class="model-credit">Ausgeschaltet: Oberfläche mit Dächern und Baumkronen.</p>
       <label class="checkbox-label"><input id="near-detail" type="checkbox" disabled> Häuser und Bäume</label>
+      <label class="checkbox-label"><input id="house-numbers" type="checkbox" disabled aria-describedby="house-number-status"> Hausnummern</label>
+      <p class="model-credit" id="house-number-status" role="status" hidden></p>
       <div id="flight-radius-settings">
         <div class="speed-label"><label for="flight-radius">FLIGHT SCENERY RADIUS</label><span id="flight-radius-value">800 m</span></div>
         <input id="flight-radius" type="range" min="200" max="5000" step="100" value="800" aria-label="House and tree radius from the camera during flight, in metres" disabled>

@@ -205,8 +205,16 @@ export function createNearDetail(C,viewer,{workerFactory=()=>new Worker(new URL(
   return {
     setRadius(value){cameraRadius=Math.max(0,Number(value)||0);for(const entry of entries.values())for(const shader of [entry.shader,...(entry.customModels||[]).map(m=>m.shader)].filter(s=>s&&!s.isDestroyed()))shader.setUniform('u_cameraRadius',cameraRadius);},
     setVisible(value){visible=Boolean(value);for(const entry of entries.values())for(const shader of [entry.shader,...(entry.customModels||[]).map(m=>m.shader)].filter(s=>s&&!s.isDestroyed()))shader.setUniform('u_layerOpacity',visible?1:0);},
+    *houseParts(radius){
+      if(!visible||!active)return;
+      const {longitude,latitude}=viewer.camera.positionCartographic;
+      for(const entry of entries.values()){
+        if(entry.tile.kind!=='houses'||!entry.ready||!entry.terrainReady||entry.gpuPending?.size)continue;
+        if(regionDistance(entry.tile.boundingVolume.region,longitude,latitude)<=radius)yield* entry.parts;
+      }
+    },
     pickHouse(x,y) {
-      const picked=viewer.scene.pick(new C.Cartesian2(x,y));
+      const hit=viewer.scene.pick(new C.Cartesian2(x,y)),picked=hit?.id?.houseFeature??hit;
       const customSource=picked?.id?.houseSource;
       for(const entry of entries.values())if(entry.tile.kind==='houses'&&entry.parts) {
         const part=customSource&&sameHouseTile({tile:entry.tile},customSource)?customSource.part:entry.parts.indexOf(picked?.content);

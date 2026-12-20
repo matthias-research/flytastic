@@ -26,6 +26,8 @@ for(const name of ['near-detail.js','near-detail-shaders.js','near-detail-policy
 files.set('/tile-detail-terrain.js','tile-detail-terrain.js');
 files.set('/view-detail.js','view-detail.js');
 files.set('/tree-finish.js','tree-finish.js');
+files.set('/house-numbers.js','house-numbers.js');
+files.set('/house-numbers/manifest.json','house-numbers/manifest.json');
 files.set('/place-search.js','place-search.js');
 files.set('/map-navigation.js','map-navigation.js');
 for(const name of ['osm.js','renderers/osm.js','route-labels.js','overlays/interlaken.json'])files.set('/'+name,name);
@@ -63,6 +65,8 @@ const server=http.createServer(async(req,res)=>{
       const relative=decodeURIComponent(pathname.slice('/vendor/cesium/'.length)),file=path.resolve(cesiumRoot,relative),inside=path.relative(cesiumRoot,file);
       if(inside.startsWith('..')||path.isAbsolute(inside)){res.writeHead(403).end('Forbidden');return;}
       body=await readFile(file);type=mime[path.extname(file).slice(1)]||'application/octet-stream';
+    }else if(/^\/house-numbers\/\d{2}-\d{1,2}\.gz$/.test(pathname)){
+      body=await readFile(new URL(pathname.slice(1),publicRoot));type='application/gzip';
     }else if(/^\/overlays\/village-flags-[a-f0-9]{16}\.png$/.test(pathname)){
       body=await readFile(new URL(pathname.slice(1),publicRoot));type=mime.png;
     }else if(files.has(pathname)){

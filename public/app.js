@@ -59,6 +59,19 @@ function switchView(target,flat=flattened) {
 $('model').value=modelId;$('flattened').checked=flattened;
 $('swisstopo-settings').hidden=modelId!=='swisstopo';
 $('near-detail').checked=nearDetail;
+const houseNumbers=$('house-numbers');
+houseNumbers.checked=params.get('houseNumbers')==='1';
+function updateHouseNumbers(){
+  houseNumbers.disabled=!nearDetail;
+  renderer.setHouseNumbers(nearDetail&&houseNumbers.checked);
+  $('house-number-status').hidden=!houseNumbers.checked;
+}
+houseNumbers.onchange=()=>{
+  updateHouseNumbers();
+  const url=new URL(location.href);
+  if(houseNumbers.checked)url.searchParams.set('houseNumbers','1');else url.searchParams.delete('houseNumbers');
+  history.replaceState(null,'',url);
+};
 $('flight-radius').value=flightRadius;$('flight-radius-value').textContent=`${flightRadius} m`;$('flight-radius-settings').hidden=!nearDetail;
 $('flight-radius').oninput=()=>{flightRadius=flightDetailRadius($('flight-radius').value);$('flight-radius-value').textContent=`${flightRadius} m`;renderer?.setFlightRadius?.(flightRadius);};
 $('flight-radius').onchange=()=>{const url=new URL(location.href);url.searchParams.set('detailRadius',flightRadius);history.replaceState(null,'',url);};
@@ -93,6 +106,7 @@ $('building-materials').onchange=()=>{
 if(modelId==='swisstopo'&&nearDetail)$('flattened').checked=!detailSurface;
 $('near-detail').onchange=()=>{
   nearDetail=$('near-detail').checked;renderer.setNearDetail(nearDetail,detailSurface);
+  updateHouseNumbers();
   $('flight-radius-settings').hidden=!nearDetail;
   $('flattened').disabled=nearDetail;$('flattened').checked=nearDetail?!detailSurface:flattened;
   $('house-debug').hidden=!nearDetail;
@@ -275,6 +289,12 @@ function frame(now) {
   $('stats').textContent=status.description;notify(error||(resetting?'Loading departure…':'')||(now<noticeUntil?notice:'')||(status.loading?'Loading landscape…':''));
   if(modelId==='swisstopo') {
     const d=status.nearDetail;
+    if(houseNumbers.checked){
+      const numbers=geographicLabels?.status.houseNumbers;
+      const text=!nearDetail?'Häuser und Bäume aktivieren.':numbers?.error?'Hausnummern teilweise nicht verfügbar.':
+        numbers?.loading?'Hausnummern werden geladen …':'Bis 300 m Entfernung · ©swisstopo';
+      if($('house-number-status').textContent!==text)$('house-number-status').textContent=text;
+    }
     $('near-detail-status').textContent=!nearDetail?'':d?.error?`Scenery unavailable: ${d.error}`:!d?.active?'Loading scenery…':d.mode==='flight'?`Flight scenery · ${flightRadius} m radius${d.readyTiles?'':' · loading…'}`:d.readyTiles?'View-based scenery ready.':'Loading visible scenery…';
   }
   window.flytastic={...status,ready:!resetting,model:modelId,rendererId,navigationMode,winter,snowLine,labels:geographicLabels?.status,flattened:modelId==='swisstopo'?flattened:undefined,eye:[...state.eye],yaw:state.yaw,pitch:state.pitch,roll:state.roll,flightActive:Boolean(flight),clearance,error};
@@ -307,6 +327,7 @@ async function boot() {
   $('detail-surface').disabled=modelId!=='swisstopo';
   for(const id of ['house-lights','house-ambient','house-walls','house-appearance-reset'])$(id).disabled=modelId!=='swisstopo';
   geographicLabels=createGeographicLabels(renderer,visible=>overlayCredit('labels',visible));
+  if(modelId==='swisstopo')updateHouseNumbers();
   if(modelId==='swisstopo')reportOsm=configureOsmControls(renderer,showInterlaken,visible=>overlayCredit('osm',visible));
   placeSearch=configurePlaceSearch(navigatePlace);$('place-search').disabled=false;
   mapNavigation=configureMapNavigation({element:surface,state,

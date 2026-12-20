@@ -147,6 +147,37 @@ moderation checks; artifacts use isolated `.local/house-test-*/` directories.
 `npm run measure:house-atlas` measures packing on the revisioned Ritterhaus source.
 See [HOUSE-TEXTURING.md](HOUSE-TEXTURING.md) for identity, retention, and hosting.
 
+### House numbers (Swisstopo)
+
+Under **Ansicht**, enable **Häuser und Bäume** and **Hausnummern**, or open
+`/?model=swisstopo&detail=1&houseNumbers=1`. Numbers stay fixed two metres
+above the roof and disappear beyond 300 m from the camera. Street names and
+place labels have priority in the shared limit of 48 labels. Terrain and
+buildings can obscure the numbers.
+
+The viewer matches loaded buildings to the
+[official directory of building addresses](https://www.swisstopo.admin.ch/en/official-directory-of-building-addresses)
+by federal building ID (EGID). A single number uses the model centre.
+Buildings with multiple entrances use the individual address coordinates.
+Buildings without a matching official number or roof metadata stay unlabelled.
+The Swiss address tiles load on demand independently of OpenStreetMap.
+©swisstopo · [Terms of use](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices).
+
+To refresh the bundled 10 km tiles, run these commands from the repository
+root with Python 3.11 or newer in PowerShell. The source archive stays in
+`.local`. The [manifest](public/house-numbers/manifest.json) records the source
+URL, archive modification date and SHA-256 checksum.
+
+```powershell
+New-Item -ItemType Directory -Force .local
+$source = (Get-Content -Raw public/house-numbers/manifest.json | ConvertFrom-Json).source
+curl.exe --fail --remote-time --output .local/swiss-addresses.csv.zip $source
+python scripts/prepare-house-numbers.py
+```
+
+Run `npm run test:house-numbers` for Chrome checks and screenshots in
+`.local/house-numbers/`.
+
 ### OpenStreetMap around Interlaken (Swisstopo)
 
 Under **Ansicht → OpenStreetMap · Interlaken**, choose **Interlaken anzeigen**
@@ -321,9 +352,10 @@ peak nodes with usable metre elevations are included. Sources, snapshot dates
 and licences are retained in `public/overlays/`; the viewer links OSM attribution
 and individual flag credits. Missing images leave text labels available.
 
-At most 48 labels share a canvas overlay. Candidate selection and terrain
-visibility checks run four times per second; screen projection follows every
-frame. Labels avoid each other and controls, use bounded terrain occlusion
+At most 48 labels share the screen, including depth-tested house numbers.
+For settlements and peaks, candidate selection and terrain visibility checks
+run four times per second. Screen projection follows every frame.
+Labels avoid each other and controls, use bounded terrain occlusion
 checks, and read only local/loaded terrain without requesting additional tiles.
 Unknown terrain heights hide labels until scenery becomes available. These
 elevations and approximate visibility checks are for orientation, not surveying.

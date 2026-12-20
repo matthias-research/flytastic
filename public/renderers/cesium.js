@@ -7,6 +7,7 @@ import { withTerrainNormals } from '../terrain-normals.js';
 import {configureAmbientOcclusion} from '../ambient-occlusion.js';
 import {flightDetailRadius} from '../near-detail-policy.js';
 import {createOsmOverlay} from './osm.js';
+import {createHouseNumbers} from '../house-numbers.js';
 
 let cesiumReady;
 function loadCesium() {
@@ -23,7 +24,7 @@ function loadCesium() {
 export function createRenderer({canvas,host,credits}) {
   let C,viewer,loading=0,lastGlCheck=0,glError=0,renderError='',providerErrors=0;
   let groundSampler,surfaceProvider,base,flattened;
-  let snowMaterial,osm;
+  let snowMaterial,osm,houseNumbers;
   let detail,viewDetail,viewShown=false,flightControlled=false,detailEnabled=false,detailGeneration=0,detailError='',disposed=false;
   let detailSurface=false,detailTerrain;
   let flightRadius=800;
@@ -32,7 +33,8 @@ export function createRenderer({canvas,host,credits}) {
   function applyTerrain() {
     const flat=detailEnabled?(!detailSurface||!flightControlled):flattened;
     detailTerrain?.setViewMode(!flightControlled);
-    if(!flat&&!surfaceProvider)surfaceProvider=withTerrainNormals(C,createSurfaceProvider(C,base));
+    // The flight terrain captures this provider while map mode still uses flat ground.
+    if((!flat||(detailEnabled&&detailSurface))&&!surfaceProvider)surfaceProvider=withTerrainNormals(C,createSurfaceProvider(C,base));
     const target=flat?base:(detailTerrain?.provider||surfaceProvider);
     if(viewer.terrainProvider!==target){groundSampler.clear();viewer.terrainProvider=target;connectSnowImagery();}
   }
@@ -112,6 +114,17 @@ export function createRenderer({canvas,host,credits}) {
     },
     setOsm(...options){osm.set(...options);},
     get labelRoutes(){return osm.labelRoutes;},
+    setHouseNumbers(enabled){
+      if(enabled)houseNumbers??=createHouseNumbers(C,viewer);
+      else{houseNumbers?.dispose();houseNumbers=undefined;}
+    },
+    layoutHouseNumbers(ctx,now,width,height,blocked,limit){
+      if(!houseNumbers)return;
+      const layer=viewShown?viewDetail:detail,radius=flightControlled?Math.min(flightRadius,300):300;
+      const parts=new Set(layer?.houseParts(radius));
+      const clips=!viewShown&&detailSurface?detailTerrain?.clips():undefined;
+      return houseNumbers.frame(ctx,now,width,height,blocked,limit,parts,radius,clips);
+    },
     setWinter(enabled,line) {
       snowMaterial.uniforms.snowLine=line;
       const material=enabled?snowMaterial:undefined;
@@ -209,6 +222,6 @@ export function createRenderer({canvas,host,credits}) {
         camera:Object.fromEntries(['position','direction','up'].map(key=>{const p=viewer.camera[`${key}WC`];return [key,[p.x,p.y,p.z]];})),
         version:C.VERSION,terrain:(detailEnabled?(!detailSurface||!flightControlled):flattened)?'swissALTI3D ground':'swissSURFACE3D roofs and canopies',imagery:'SWISSIMAGE',fovDegrees:60,nearDetail:(!flightControlled||!detailSurface)&&viewDetail?viewDetail.status:detail?.status};
     },
-    dispose(){disposed=true;detailGeneration++;osm?.dispose();detail?.dispose();viewDetail?.dispose();detailTerrain?.dispose();groundSampler?.dispose();surfaceProvider?.dispose();viewer?.destroy();canvas.hidden=false;host.hidden=true;},
+    dispose(){disposed=true;detailGeneration++;houseNumbers?.dispose();osm?.dispose();detail?.dispose();viewDetail?.dispose();detailTerrain?.dispose();groundSampler?.dispose();surfaceProvider?.dispose();viewer?.destroy();canvas.hidden=false;host.hidden=true;},
   };
 }

@@ -135,6 +135,8 @@ export function createGeographicLabels(renderer,setCredit) {
       }
       status.routes=drawRoutes(ctx,state,now,width,height,blocked,48-status.shown,clearance);
       status.shown+=status.routes.length;
+      status.houseNumbers=renderer.layoutHouseNumbers?.(ctx,now,width,height,blocked,48-status.shown);
+      status.shown+=status.houseNumbers?.labels.length??0;
     },
     dispose(){destroyed=true;controller.abort();ctx.clearRect(0,0,canvas.width,canvas.height);},
   };
