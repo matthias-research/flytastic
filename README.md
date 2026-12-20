@@ -147,6 +147,38 @@ moderation checks; artifacts use isolated `.local/house-test-*/` directories.
 `npm run measure:house-atlas` measures packing on the revisioned Ritterhaus source.
 See [HOUSE-TEXTURING.md](HOUSE-TEXTURING.md) for identity, retention, and hosting.
 
+### OpenStreetMap around Interlaken (Swisstopo)
+
+Under **Ansicht → OpenStreetMap · Interlaken**, choose **Interlaken anzeigen**
+to fly to an overview. If no layers are selected, this enables all seven.
+Use the checkboxes for individual road classes, paths, railways and tunnels.
+**Deckkraft** changes opacity. The overlay starts off. Links retain the selection
+and opacity, for example `/?model=swisstopo&osm=all&osmOpacity=85` or
+`/?model=swisstopo&osm=primary,secondary,trails`.
+
+The viewer loads [the local OSM extract](public/overlays/interlaken.json) on
+first use. The snapshot includes complete ways intersecting the query area
+(7.78–7.955° E, 46.625–46.735° N). Coverage ends around Interlaken.
+Dashed red lines include mapped paths and selected hiking tracks, steps and
+footways. They do not identify an official hiking network. Tunnels have a
+separate dashed layer. Cesium drapes all lines on the active terrain, including
+bridge and tunnel alignments. Raised terrain can carry lines over canopies.
+
+The extract keeps way IDs, OSM tags, flat longitude/latitude pairs, the exact
+query and source metadata. © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
+[ODbL 1.0](public/overlays/LICENSE.txt). To refresh from the
+[Swiss Overpass API](https://overpass.osm.ch/), run these commands from
+the project root in PowerShell. No Overpass calls run in the viewer or build.
+
+```powershell
+New-Item -ItemType Directory -Force .local
+$url = node scripts/prepare-interlaken.mjs --url
+curl.exe --fail --compressed --output .local/interlaken-overpass.json $url
+if ($LASTEXITCODE -eq 0) { node scripts/prepare-interlaken.mjs }
+```
+
+Run `npm run test:osm` for the Chrome check. Screenshots go to `.local/osm-check/`.
+
 ### Nearby houses and trees (Swisstopo)
 
 **Häuser und Bäume** starts enabled in Swisstopo and can be disabled under

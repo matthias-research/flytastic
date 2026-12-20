@@ -34,6 +34,15 @@
     <select id="model"><option value="original">Original Flytastic</option><option value="swisstopo" selected>Swisstopo</option></select>
     <p id="model-credit" class="model-credit"></p>
     <div id="swisstopo-settings" hidden>
+      <details id="osm-panel" hidden>
+        <summary>OpenStreetMap · Interlaken</summary>
+        <label class="checkbox-label"><input id="osm-all" type="checkbox"> Alle Linien</label>
+        <div id="osm-layers"></div>
+        <div class="speed-label"><label for="osm-opacity">Deckkraft</label><span id="osm-opacity-value">85%</span></div>
+        <input id="osm-opacity" type="range" min="0" max="100" value="85">
+        <button type="button" id="osm-visit">Interlaken anzeigen ↗</button>
+        <p id="osm-status" class="model-credit" role="status"></p>
+      </details>
       <label class="checkbox-label"><input id="flattened" type="checkbox" checked disabled> Gelände ohne Dächer</label>
       <p class="model-credit">Ausgeschaltet: Oberfläche mit Dächern und Baumkronen.</p>
       <label class="checkbox-label"><input id="near-detail" type="checkbox" disabled> Häuser und Bäume</label>
@@ -93,7 +102,7 @@
   <div id="message" role="status">Opening the landscape…</div>
   <div id="renderer-credits"></div>
   <canvas id="geographic-labels" aria-hidden="true"></canvas>
-  <div id="overlay-credits" hidden><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors · ODbL</a> · <a href="/overlays/credits.html" target="_blank" rel="noopener noreferrer">Flag credits · © swisstopo</a></div>
+  <div id="overlay-credits" hidden><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors · ODbL</a><span id="flag-credits"> · <a href="/overlays/credits.html" target="_blank" rel="noopener noreferrer">Flag credits · © swisstopo</a></span></div>
   <footer><div><span class="caption">POSITION · SWISS GRID</span><strong id="position">—</strong></div><div><span class="caption">ALTITUDE / SEA LEVEL</span><strong id="altitude">—</strong></div><div><span class="caption">HEADING</span><strong id="heading">—</strong></div><div class="render-info"><span class="caption" id="terrain-caption">ORIGINAL TERRAIN · WEBGL 2</span><strong id="stats">Initializing</strong></div></footer>
   <script type="module" src="/app.js"></script>
 </body>

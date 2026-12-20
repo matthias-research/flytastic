@@ -6,6 +6,7 @@ import { snowGLSL } from '../snow.js';
 import { withTerrainNormals } from '../terrain-normals.js';
 import {configureAmbientOcclusion} from '../ambient-occlusion.js';
 import {flightDetailRadius} from '../near-detail-policy.js';
+import {createOsmOverlay} from './osm.js';
 
 let cesiumReady;
 function loadCesium() {
@@ -22,7 +23,7 @@ function loadCesium() {
 export function createRenderer({canvas,host,credits}) {
   let C,viewer,loading=0,lastGlCheck=0,glError=0,renderError='',providerErrors=0;
   let groundSampler,surfaceProvider,base,flattened;
-  let snowMaterial;
+  let snowMaterial,osm;
   let detail,viewDetail,viewShown=false,flightControlled=false,detailEnabled=false,detailGeneration=0,detailError='',disposed=false;
   let detailSurface=false,detailTerrain;
   let flightRadius=800;
@@ -107,7 +108,9 @@ export function createRenderer({canvas,host,credits}) {
       viewer.terrainProvider=surfaceProvider??base;
       viewer.terrainProvider.errorEvent.addEventListener(error=>report('Terrain',error));
       groundSampler=createFlightTerrain(C,viewer,base);
+      osm=createOsmOverlay(C,viewer);
     },
+    setOsm(layers,opacity){osm.set(layers,opacity);},
     setWinter(enabled,line) {
       snowMaterial.uniforms.snowLine=line;
       const material=enabled?snowMaterial:undefined;
@@ -191,10 +194,11 @@ export function createRenderer({canvas,host,credits}) {
         const showView=(!flightControlled||!detailSurface)&&Boolean(viewDetail?.ready);
         if(showView!==viewShown){viewShown=showView;detail.setVisible(!showView);viewDetail?.setVisible(showView);}
       }catch(e){detailError=e.message;detail.dispose();detail=undefined;viewDetail?.dispose();viewDetail=undefined;viewShown=false;detailTerrain?.dispose();detailTerrain=undefined;}
+      const osmStatus=osm.frame();
       viewer.render();
       const gl=viewer.canvas.getContext('webgl2');
       if(gl&&now-lastGlCheck>1000){glError=gl.getError();lastGlCheck=now;}
-      return {renderer:'cesium',tiles:undefined,triangles:undefined,loading,error:renderError||[...errors.values()].join('; '),glError,
+      return {renderer:'cesium',osm:osmStatus,tiles:undefined,triangles:undefined,loading,error:renderError||[...errors.values()].join('; '),glError,
         description:`Cesium · ${(detailEnabled?(!detailSurface||!flightControlled):flattened)?'ground only':'roofs and canopies'}${detailEnabled?flightControlled?' · near detail':' · view-based scenery':''} · ${loading?'loading':'ready'}`,providerErrors,surface:surfaceProvider?{...surfaceProvider.stats}:undefined,
         nearDetail:((!flightControlled||!detailSurface)&&viewDetail?viewDetail.status:detail?.status)??{enabled:detailEnabled,active:false,error:detailError},ambientOcclusion:occlusion?.status,materialDetail,effectiveFlattened:detailEnabled?(!detailSurface||!flightControlled):flattened,detailSurface};
     },
@@ -204,6 +208,6 @@ export function createRenderer({canvas,host,credits}) {
         camera:Object.fromEntries(['position','direction','up'].map(key=>{const p=viewer.camera[`${key}WC`];return [key,[p.x,p.y,p.z]];})),
         version:C.VERSION,terrain:(detailEnabled?(!detailSurface||!flightControlled):flattened)?'swissALTI3D ground':'swissSURFACE3D roofs and canopies',imagery:'SWISSIMAGE',fovDegrees:60,nearDetail:(!flightControlled||!detailSurface)&&viewDetail?viewDetail.status:detail?.status};
     },
-    dispose(){disposed=true;detailGeneration++;detail?.dispose();viewDetail?.dispose();detailTerrain?.dispose();groundSampler?.dispose();surfaceProvider?.dispose();viewer?.destroy();canvas.hidden=false;host.hidden=true;},
+    dispose(){disposed=true;detailGeneration++;osm?.dispose();detail?.dispose();viewDetail?.dispose();detailTerrain?.dispose();groundSampler?.dispose();surfaceProvider?.dispose();viewer?.destroy();canvas.hidden=false;host.hidden=true;},
   };
 }

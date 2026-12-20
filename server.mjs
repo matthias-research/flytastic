@@ -28,6 +28,7 @@ files.set('/view-detail.js','view-detail.js');
 files.set('/tree-finish.js','tree-finish.js');
 files.set('/place-search.js','place-search.js');
 files.set('/map-navigation.js','map-navigation.js');
+for(const name of ['osm.js','renderers/osm.js','overlays/interlaken.json'])files.set('/'+name,name);
 mime.txt='text/plain; charset=utf-8';
 for(const name of ['geographic-labels.js','overlay-layout.js','overlay-flags.js','overlays/villages.json','overlays/peaks.json','overlays/flags.json','overlays/flags-979a1e2220220fc2.png','overlays/credits.html','overlays/flag-credits.json','overlays/LICENSE.txt'])files.set(`/${name}`,name);
 files.set('/overlays/village-flags.json','overlays/village-flags.json');

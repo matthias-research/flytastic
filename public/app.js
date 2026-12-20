@@ -8,6 +8,7 @@ import { configureMapNavigation } from './map-navigation.js';
 import { createGeographicLabels } from './geographic-labels.js';
 import {createHousePhotos} from './house-photos.js';
 import {flightDetailRadius} from './near-detail-policy.js';
+import {configureOsmControls} from './osm.js';
 
 const $=id=>document.getElementById(id),surface=$('viewport'),params=new URLSearchParams(location.search);
 const modelId=params.get('model')==='swisstopo'?'swisstopo':params.get('model')==='original'?'original':$('model').value;
@@ -28,6 +29,13 @@ const destinations={interlaken:[632,173,Math.PI,-.03],zermatt:[625,100,Math.PI,-
 const keys=new Set(),metrics=new FrameMetrics();
 let models,model,renderer,flight=null,resetting=true,resetId=0,failure='',notice='',noticeUntil=0;
 let placeSearch,mapNavigation,geographicLabels,navigationMode='map',cameraSaveTimer;
+let reportOsm;
+const creditLayers=new Set();
+function overlayCredit(layer,visible){
+  if(visible)creditLayers.add(layer);else creditLayers.delete(layer);
+  $('overlay-credits').hidden=!creditLayers.size;
+  $('flag-credits').hidden=!creditLayers.has('labels');
+}
 const camera=()=>({eye:[...state.eye],yaw:state.yaw,pitch:state.pitch,roll:state.roll,speed:+$('speed').value,destination:$('destination').value});
 const ground=()=>renderer.ground(state.eye[0],-state.eye[2])??((flight?.lastGround??(state.eye[1]*1000-650))/1000);
 function notify(text){$('message').textContent=text;$('message').hidden=!text;}
@@ -219,6 +227,12 @@ async function navigatePlace(place,isCurrent) {
   if(!cameraInBounds({eye:[target.east,1,-target.north]},model.bounds)||!cameraInBounds({eye:[target.east,1,-(target.north+target.offset)]},model.bounds))throw Error(`This place is outside the selected map. ${modelId==='original'?'Try the Swisstopo version.':'Choose another place in Switzerland.'}`);
   return reset(null,target,isCurrent);
 }
+function showInterlaken(){
+  const [east,north]=wgsToSwiss(7.858,46.709);
+  $('view-options').hidden=true;$('view-menu').setAttribute('aria-expanded','false');
+  closeHouse();$('destination').value='interlaken';
+  reset({...camera(),eye:[east/1000,3.4,-north/1000],yaw:Math.PI,pitch:-.85,roll:0});
+}
 window.flytasticMetrics={reset:()=>metrics.reset(),snapshot:()=>metrics.snapshot()};
 if(globalThis.PerformanceObserver&&PerformanceObserver.supportedEntryTypes.includes('longtask'))new PerformanceObserver(list=>{
   if(!document.hidden)for(const entry of list.getEntries())metrics.longTask(entry.duration);
@@ -228,7 +242,7 @@ document.addEventListener('visibilitychange',()=>{metrics.previous=undefined;if(
 window.addEventListener('keydown',e=>{
   if(e.defaultPrevented||e.ctrlKey||e.metaKey||e.altKey)return;
   if(e.code==='Escape'){e.preventDefault();pauseFlight();return;}
-  if(e.target.closest('input,select,button,textarea,[contenteditable],[role="slider"]'))return;
+  if(e.target.closest('input,select,button,summary,textarea,[contenteditable],[role="slider"]'))return;
   if(e.code==='Space'){e.preventDefault();if(!e.repeat){if(flight)flight.cruise=!flight.cruise;else startFlight(true);}return;}
   if(['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.code)) {
     e.preventDefault();if(!startFlight(false))return;keys.add(e.code);if(e.code==='KeyS'||e.code==='ArrowDown')flight.cruise=false;
@@ -252,7 +266,8 @@ function frame(now) {
   const clearance=state.eye[1]-ground();
   controls.render({active:Boolean(flight),navigationMode,cruise:flight?.cruise??false,x:flight?.x??0,y:flight?.y??0,speed:flight?flight.state.velocity*flight.speed:0,clearance:flight?.clearance??Math.max(1,clearance*1000),pitch:state.pitch});
   const status=renderer.frame(state,now),error=failure||status.error;
-  try{geographicLabels?.frame(state,now);}catch(error){console.warn('Geographic labels disabled:',error);geographicLabels?.dispose();geographicLabels=null;$('overlay-status').textContent='Geographic labels unavailable.';$('village-names').disabled=$('mountain-peaks').disabled=true;$('overlay-credits').hidden=true;}
+  reportOsm?.(status.osm);
+  try{geographicLabels?.frame(state,now);}catch(error){console.warn('Geographic labels disabled:',error);geographicLabels?.dispose();geographicLabels=null;$('overlay-status').textContent='Geographic labels unavailable.';$('village-names').disabled=$('mountain-peaks').disabled=true;overlayCredit('labels',false);}
   $('position').textContent=`${state.eye[0].toFixed(2)} E / ${(-state.eye[2]).toFixed(2)} N`;
   $('mobile-height').textContent=Math.round(state.eye[1]*1000).toLocaleString();$('mobile-speed').textContent=$('flight-speed').textContent.replace(/[^0-9.,]/g,'');
   $('altitude').textContent=`${Math.round(state.eye[1]*1000).toLocaleString()} m`;
@@ -291,7 +306,8 @@ async function boot() {
   await reset(pose);$('model').disabled=false;$('flattened').disabled=modelId==='swisstopo'&&nearDetail;$('near-detail').disabled=modelId!=='swisstopo';controls.enable();
   $('detail-surface').disabled=modelId!=='swisstopo';
   for(const id of ['house-lights','house-ambient','house-walls','house-appearance-reset'])$(id).disabled=modelId!=='swisstopo';
-  geographicLabels=createGeographicLabels(renderer);
+  geographicLabels=createGeographicLabels(renderer,visible=>overlayCredit('labels',visible));
+  if(modelId==='swisstopo')reportOsm=configureOsmControls(renderer,showInterlaken,visible=>overlayCredit('osm',visible));
   placeSearch=configurePlaceSearch(navigatePlace);$('place-search').disabled=false;
   mapNavigation=configureMapNavigation({element:surface,state,
     ground:(east,north)=>renderer.ground(east,north),bounds:()=>model.bounds,

@@ -1,0 +1,82 @@
+// Ordered from the most prominent routes to local detail. Widths are in pixels.
+export const osmLayers=[
+  {id:'motorway',label:'Autobahnen und Autostrassen',color:'#ff8a36',width:5},
+  {id:'primary',label:'Hauptstrassen',color:'#ffda45',width:4},
+  {id:'secondary',label:'Nebenstrassen',color:'#ffffff',width:3},
+  {id:'local',label:'Quartierstrassen',color:'#cbd2d9',width:2},
+  {id:'trails',label:'Wanderwege und Pfade',color:'#ff4545',width:2,dash:12},
+  {id:'rail',label:'Bahnlinien',color:'#373944',width:3},
+  {id:'tunnels',label:'Tunnel',color:'#c9dcff',width:3,dash:18,alpha:.6},
+];
+
+export function osmLayer(tags){
+  if(tags.area==='yes'||tags.indoor==='yes')return;
+  let layer;
+  if(['rail','narrow_gauge','light_rail','tram','funicular'].includes(tags.railway))layer='rail';
+  else switch(tags.highway?.replace(/_link$/,'')){
+    case 'motorway':case 'trunk':layer='motorway';break;
+    case 'primary':layer='primary';break;
+    case 'secondary':case 'tertiary':layer='secondary';break;
+    case 'residential':case 'living_street':case 'unclassified':layer='local';break;
+    case 'path':case 'footway':case 'steps':case 'track':
+      // A path isn't necessarily an official hiking route. Avoid presenting
+      // every town sidewalk or forest access road as a hiking trail.
+      if(['private','no'].includes(tags.foot??tags.access)||['sidewalk','crossing'].includes(tags.footway))return;
+      if(tags.highway==='path'||tags.sac_scale||tags.trail_visibility||tags.hiking==='yes')layer='trails';
+  }
+  if(layer&&tags.tunnel&&tags.tunnel!=='no')return 'tunnels';
+  return layer;
+}
+
+export function osmSettings(params){
+  const selection=params.get('osm')?.split(',')??[];
+  const layers=osmLayers.map(l=>l.id).filter(id=>selection.includes('all')||selection.includes(id));
+  const value=params.get('osmOpacity');
+  const opacity=value&&Number.isFinite(+value)?Math.max(0,Math.min(100,Math.round(+value))):85;
+  return {layers,opacity};
+}
+
+export function configureOsmControls(renderer,showInterlaken,setCredit){
+  const byId=id=>document.getElementById(id);
+  const all=byId('osm-all'),range=byId('osm-opacity'),status=byId('osm-status');
+  const initial=osmSettings(new URLSearchParams(location.search));
+  range.value=initial.opacity;
+  const inputs=osmLayers.map(layer=>{
+    const row=document.createElement('label'),input=document.createElement('input'),sample=document.createElement('span');
+    input.type='checkbox';input.id='osm-'+layer.id;input.value=layer.id;input.checked=initial.layers.includes(layer.id);
+    sample.style.borderTop=layer.width+'px '+(layer.dash?'dashed':'solid')+' '+layer.color;
+    sample.style.opacity=layer.alpha??1;
+    row.className='checkbox-label';row.append(input,layer.label,sample);byId('osm-layers').append(row);
+    input.onchange=()=>update(true);
+    return input;
+  });
+  function update(save){
+    const layers=inputs.filter(input=>input.checked).map(input=>input.value);
+    all.checked=layers.length===inputs.length;all.indeterminate=layers.length>0&&!all.checked;
+    byId('osm-opacity-value').textContent=range.value+'%';
+    renderer.setOsm(layers,+range.value/100);
+    setCredit(layers.length>0);
+    if(!save)return;
+    const url=new URL(location.href);
+    if(layers.length)url.searchParams.set('osm',all.checked?'all':layers.join(','));
+    else url.searchParams.delete('osm');
+    url.searchParams.set('osmOpacity',range.value);
+    history.replaceState(null,'',url);
+  }
+  function selectAll(checked){
+    for(const input of inputs)input.checked=checked;
+    update(true);
+  }
+  all.onchange=()=>selectAll(all.checked);
+  range.oninput=()=>update(false);range.onchange=()=>update(true);
+  byId('osm-visit').onclick=()=>{
+    if(!inputs.some(input=>input.checked))selectAll(true);
+    showInterlaken();
+  };
+  update(false);
+  byId('osm-panel').hidden=false;
+  return state=>{
+    const message=state.error?'OSM-Daten nicht verfügbar.':state.loading?'Karte wird geladen …':'';
+    if(status.textContent!==message)status.textContent=message;
+  };
+}

@@ -4,9 +4,9 @@ import { validatePlaceFlags, validateVillageFlags, resolvePlaceFlag, fetchFlagBy
 
 // One bounded canvas overlay shared by both renderers. Terrain reads use only
 // existing local/loaded data; optional labels never trigger scenery requests.
-export function createGeographicLabels(renderer) {
+export function createGeographicLabels(renderer,setCredit) {
   const canvas=document.getElementById('geographic-labels'),ctx=canvas.getContext('2d');
-  const credits=document.getElementById('overlay-credits'),message=document.getElementById('overlay-status');
+  const message=document.getElementById('overlay-status');
   const controller=new AbortController(),signal=controller.signal;
   const groups={villages:[],peaks:[]},enabled={},status={villages:'loading',peaks:'loading',flags:'loading',villageFlags:'loading',villageImages:0,shown:0};
   const loadErrors={};
@@ -15,7 +15,7 @@ export function createGeographicLabels(renderer) {
   const params=new URLSearchParams(location.search);
   function report() {
     message.textContent=Object.entries(status).filter(([,value])=>value==='error').map(([key])=>`${key==='villageFlags'?'Village-specific flags':key==='flags'?'Flags':key==='peaks'?'Mountain peaks':'Village names'} unavailable${loadErrors[key]?`: ${loadErrors[key]}`:'.'}`).join(' ');
-    credits.hidden=!Object.keys(groups).some(key=>enabled[key]&&status[key]==='ready');
+    setCredit(Object.keys(groups).some(key=>enabled[key]&&status[key]==='ready'));
   }
   for(const [key,control] of Object.entries(controls)) {
     enabled[key]=params.get(key)!=='0';control.checked=enabled[key];
