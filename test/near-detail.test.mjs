@@ -1,8 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {DETAIL,detailNear,regionDistance,identity,multiply,transform} from '../public/near-detail-policy.js';
+import {DETAIL,flightDetailRadius,detailNear,regionDistance,identity,multiply,transform} from '../public/near-detail-policy.js';
 import {treeSamples,absoluteTreeModels,buildingSamples,resolveBuildingSource} from '../public/near-detail-models.js';
 import {createNearDetail} from '../public/near-detail.js';
+
+test('flight radius defaults to 800 metres and bounds saved settings to the GUI range',()=>{
+  assert.equal(flightDetailRadius(null),800);assert.equal(flightDetailRadius('invalid'),800);
+  assert.equal(flightDetailRadius('1640'),1600);assert.equal(flightDetailRadius(-100),200);assert.equal(flightDetailRadius(9000),5000);
+});
 
 test('detail uses ground clearance, hysteresis and bounded geographic distance',()=>{
   assert.equal(detailNear(4000-3700,false),true);

@@ -5,6 +5,7 @@ import { createFlightTerrain } from '../flight-terrain.js';
 import { snowGLSL } from '../snow.js';
 import { withTerrainNormals } from '../terrain-normals.js';
 import {configureAmbientOcclusion} from '../ambient-occlusion.js';
+import {flightDetailRadius} from '../near-detail-policy.js';
 
 let cesiumReady;
 function loadCesium() {
@@ -22,12 +23,14 @@ export function createRenderer({canvas,host,credits}) {
   let C,viewer,loading=0,lastGlCheck=0,glError=0,renderError='',providerErrors=0;
   let groundSampler,surfaceProvider,base,flattened;
   let snowMaterial;
-  let detail,detailEnabled=false,detailGeneration=0,detailError='',disposed=false;
+  let detail,viewDetail,viewShown=false,flightControlled=false,detailEnabled=false,detailGeneration=0,detailError='',disposed=false;
   let detailSurface=false,detailTerrain;
+  let flightRadius=800;
   let houseAppearance={lights:1,ambient:1,walls:'#a6a194'};
   let occlusion,materialDetail=true;
   function applyTerrain() {
-    const flat=detailEnabled?!detailSurface:flattened;
+    const flat=detailEnabled?(!detailSurface||!flightControlled):flattened;
+    detailTerrain?.setViewMode(!flightControlled);
     if(!flat&&!surfaceProvider)surfaceProvider=withTerrainNormals(C,createSurfaceProvider(C,base));
     const target=flat?base:(detailTerrain?.provider||surfaceProvider);
     if(viewer.terrainProvider!==target){groundSampler.clear();viewer.terrainProvider=target;connectSnowImagery();}
@@ -92,7 +95,9 @@ export function createRenderer({canvas,host,credits}) {
       viewer.scene.renderError.addEventListener((scene,error)=>{renderError=error.message;});
       const imagery=new C.UrlTemplateImageryProvider({
         url:'https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swissimage/default/current/3857/{z}/{x}/{y}.jpeg',
-        tilingScheme:new C.WebMercatorTilingScheme(),maximumLevel:16,
+        // Allow SWISSIMAGE's full 10 cm imagery near the camera; Cesium still
+        // selects coarser levels for distant terrain.
+        tilingScheme:new C.WebMercatorTilingScheme(),maximumLevel:20,
         rectangle:C.Rectangle.fromDegrees(5.140242,45.398181,11.47757,48.230651),credit:'© swisstopo',
       });
       imagery.errorEvent.addEventListener(error=>report('Imagery',error));
@@ -114,19 +119,22 @@ export function createRenderer({canvas,host,credits}) {
       applyTerrain();
     },
     setNearDetail(enabled,surface=detailSurface) {
-      detail?.dispose();detail=undefined;detailTerrain?.dispose();detailTerrain=undefined;detailSurface=Boolean(surface);
+      detail?.dispose();detail=undefined;viewDetail?.dispose();viewDetail=undefined;viewShown=false;detailTerrain?.dispose();detailTerrain=undefined;detailSurface=Boolean(surface);
       detailEnabled=Boolean(enabled);const generation=++detailGeneration;
       detailError='';applyTerrain();
       if(!enabled)return;
-      Promise.all([import('../near-detail.js'),detailSurface?import('../tile-detail-terrain.js'):null]).then(([module,surfaceModule])=>{
+      Promise.all([import('../near-detail.js'),detailSurface?import('../tile-detail-terrain.js'):null,import('../view-detail.js')]).then(([module,surfaceModule,viewModule])=>{
         if(!disposed&&detailEnabled&&generation===detailGeneration){
           if(surfaceModule){detailTerrain=surfaceModule.createTileDetailTerrain(C,viewer,base,surfaceProvider);applyTerrain();}
-          detail=module.createNearDetail(C,viewer,{terrain:detailTerrain,materialDetail});detail.setHouseAppearance(houseAppearance);
+          detail=module.createNearDetail(C,viewer,{terrain:detailTerrain,materialDetail});detail.setHouseAppearance(houseAppearance);detail.setRadius(flightRadius);
+          viewDetail=viewModule.createViewDetail(C,viewer,{enabled:!flightControlled||!detailSurface,materialDetail});viewDetail.setHouseAppearance(houseAppearance);viewDetail.setRadius(flightControlled?flightRadius:0);
         }
       }).catch(e=>{if(generation===detailGeneration)detailError=e.message;});
     },
-    setHouseAppearance(settings) {houseAppearance={...houseAppearance,...settings};detail?.setHouseAppearance(houseAppearance);},
-    setMaterialDetail(enabled){materialDetail=Boolean(enabled);detail?.setMaterialDetail(materialDetail);},
+    setFlightControlled(value){if(flightControlled===Boolean(value))return;flightControlled=Boolean(value);applyTerrain();},
+    setFlightRadius(value){flightRadius=flightDetailRadius(value);detail?.setRadius(flightRadius);viewDetail?.setRadius(flightControlled?flightRadius:0);},
+    setHouseAppearance(settings) {houseAppearance={...houseAppearance,...settings};detail?.setHouseAppearance(houseAppearance);viewDetail?.setHouseAppearance(houseAppearance);},
+    setMaterialDetail(enabled){materialDetail=Boolean(enabled);detail?.setMaterialDetail(materialDetail);viewDetail?.setMaterialDetail(materialDetail);},
     setAmbientOcclusion(enabled){occlusion?.setEnabled(enabled);},
     get ambientOcclusion(){return occlusion?.status;},
     highlightHouse(triangles) {
@@ -139,7 +147,7 @@ export function createRenderer({canvas,host,credits}) {
         for(let i=0;i<3;i++){const p=t.points[i],q=t.points[(i+1)%3],k=[key(p),key(q)].sort().join('|');const edge=edges.get(k);if(edge)edge.normals.push(n);else edges.set(k,{p,q,normals:[n]});}}
       let i=0;for(const edge of edges.values())if(edge.normals.length===1||edge.normals.some(n=>Math.abs(C.Cartesian3.dot(n,edge.normals[0]))<.99))viewer.entities.add({id:`selected-house:${i++}`,polyline:{positions:[edge.p,edge.q].map(p=>new C.Cartesian3(...p)),width:4,material:C.Color.YELLOW,arcType:C.ArcType.NONE}});
     },
-    pickHouse(x,y){return detail?.pickHouse(x,y);},
+    pickHouse(x,y){return viewShown?viewDetail?.pickHouse(x,y):detail?.pickHouse(x,y);},
     editorView(x,y){const array=p=>[p.x,p.y,p.z],ray=viewer.camera.getPickRay(new C.Cartesian2(x,y));return {position:array(viewer.camera.positionWC),direction:array(viewer.camera.directionWC),up:array(viewer.camera.upWC),rayDirection:array(ray.direction)};},
     prepare:(east,north)=>groundSampler.prepare(east,north),
     ground:(east,north)=>groundSampler.ground(east,north),
@@ -176,20 +184,26 @@ export function createRenderer({canvas,host,credits}) {
       viewer.camera.frustum.fov=aspect>1?2*Math.atan(Math.tan(Math.PI/6)*aspect):Math.PI/3;
       viewer.camera.frustum.near=30;viewer.camera.frustum.far=100000;
       groundSampler.update(now);
-      if(detail)try{detailTerrain?.frame(now);detail.frame(now);}catch(e){detailError=e.message;detail.dispose();detail=undefined;detailTerrain?.dispose();detailTerrain=undefined;}
+      if(detail)try{
+        detailTerrain?.frame(now);if(detailSurface)detail.frame(now);
+        viewDetail?.setRadius(flightControlled?flightRadius:0);
+        viewDetail?.setEnabled(!flightControlled||!detailSurface);viewDetail?.frame(now);
+        const showView=(!flightControlled||!detailSurface)&&Boolean(viewDetail?.ready);
+        if(showView!==viewShown){viewShown=showView;detail.setVisible(!showView);viewDetail?.setVisible(showView);}
+      }catch(e){detailError=e.message;detail.dispose();detail=undefined;viewDetail?.dispose();viewDetail=undefined;viewShown=false;detailTerrain?.dispose();detailTerrain=undefined;}
       viewer.render();
       const gl=viewer.canvas.getContext('webgl2');
       if(gl&&now-lastGlCheck>1000){glError=gl.getError();lastGlCheck=now;}
       return {renderer:'cesium',tiles:undefined,triangles:undefined,loading,error:renderError||[...errors.values()].join('; '),glError,
-        description:`Cesium · ${(detailEnabled?!detailSurface:flattened)?'ground only':'roofs and canopies'}${detailEnabled?' · near detail':''} · ${loading?'loading':'ready'}`,providerErrors,surface:surfaceProvider?{...surfaceProvider.stats}:undefined,
-        nearDetail:detail?.status??{enabled:detailEnabled,active:false,error:detailError},ambientOcclusion:occlusion?.status,materialDetail,effectiveFlattened:detailEnabled?!detailSurface:flattened,detailSurface};
+        description:`Cesium · ${(detailEnabled?(!detailSurface||!flightControlled):flattened)?'ground only':'roofs and canopies'}${detailEnabled?flightControlled?' · near detail':' · view-based scenery':''} · ${loading?'loading':'ready'}`,providerErrors,surface:surfaceProvider?{...surfaceProvider.stats}:undefined,
+        nearDetail:((!flightControlled||!detailSurface)&&viewDetail?viewDetail.status:detail?.status)??{enabled:detailEnabled,active:false,error:detailError},ambientOcclusion:occlusion?.status,materialDetail,effectiveFlattened:detailEnabled?(!detailSurface||!flightControlled):flattened,detailSurface};
     },
     diagnostics() {
       const gl=viewer.canvas.getContext('webgl2'),ext=gl?.getExtension('WEBGL_debug_renderer_info');
       return {gpu:ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):gl?.getParameter(gl.RENDERER),width:viewer.canvas.width,height:viewer.canvas.height,
         camera:Object.fromEntries(['position','direction','up'].map(key=>{const p=viewer.camera[`${key}WC`];return [key,[p.x,p.y,p.z]];})),
-        version:C.VERSION,terrain:(detailEnabled?!detailSurface:flattened)?'swissALTI3D ground':'swissSURFACE3D roofs and canopies',imagery:'SWISSIMAGE',fovDegrees:60,nearDetail:detail?.status};
+        version:C.VERSION,terrain:(detailEnabled?(!detailSurface||!flightControlled):flattened)?'swissALTI3D ground':'swissSURFACE3D roofs and canopies',imagery:'SWISSIMAGE',fovDegrees:60,nearDetail:(!flightControlled||!detailSurface)&&viewDetail?viewDetail.status:detail?.status};
     },
-    dispose(){disposed=true;detailGeneration++;detail?.dispose();detailTerrain?.dispose();groundSampler?.dispose();surfaceProvider?.dispose();viewer?.destroy();canvas.hidden=false;host.hidden=true;},
+    dispose(){disposed=true;detailGeneration++;detail?.dispose();viewDetail?.dispose();detailTerrain?.dispose();groundSampler?.dispose();surfaceProvider?.dispose();viewer?.destroy();canvas.hidden=false;host.hidden=true;},
   };
 }

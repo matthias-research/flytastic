@@ -106,7 +106,7 @@ self.onmessage=async({data})=>{
   if(data.type==='extract') {
     try {
       if(!data.tile.url.startsWith('https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/'))throw Error('Unexpected building source');
-      const buffer=data.buffer||await response(data.tile.url,undefined,DETAIL.maxBytes);
+      const buffer=data.buffer||await response(data.tile.url,undefined,16*1024*1024);
       const triangles=await buildingSamples(buffer,data.tile.frame,draco,data.tile.upAxis,{part:data.part,feature:data.feature});
       const source=resolveBuildingSource(buffer,data);
       self.postMessage({type:'extracted',id:data.id,triangles,source});
@@ -123,8 +123,9 @@ self.onmessage=async({data})=>{
     preparation?.abort();const controller=preparation=new AbortController();
     try {
       self.postMessage({type:'progress',stage:`preparing ${data.tile.kind}`});
-      let buffer=await response(data.tile.url,controller.signal,DETAIL.maxBytes);
+      let buffer=await response(data.tile.url,controller.signal,data.colorsOnly?16*1024*1024:DETAIL.maxBytes);
       const {colors,cached}=await colorsFor(data.tile,buffer,controller.signal);
+      if(data.colorsOnly){if(!controller.signal.aborted)self.postMessage({type:'prepared',id:data.id,colors,cached});return;}
       if(data.tile.kind==='trees')buffer=absoluteTreeModels(buffer,data.tile.url);
       if(!controller.signal.aborted)self.postMessage({type:'prepared',id:data.id,colors,cached,buffer},[buffer]);
     } catch(error){if(!controller.signal.aborted)self.postMessage({type:'prepared',id:data.id,error:String(error.message||error)});}

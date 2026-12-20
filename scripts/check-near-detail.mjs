@@ -29,7 +29,7 @@ try {
   await page.goto(`${base}/?model=swisstopo&detail=0&flattened=1${cameraHash(pose)}`);
   await page.waitForFunction(()=>window.flytastic?.ready,null,{timeout:120000});
   await page.waitForTimeout(5000);
-  assert.equal(requests.some(u=>u.includes('near-detail')||isDetail(u)),false,'Disabled detail makes no module/model requests');
+  assert.equal(requests.some(u=>/\/near-detail(?:-worker|-models|-shaders)?\.js/.test(u)||isDetail(u)),false,'Disabled detail makes no scenery renderer/worker/model requests');
   await useControl('#near-detail','check');
   if(surface)await useControl('#detail-surface','check');
   for(let i=0;i<36;i++) {
@@ -39,8 +39,8 @@ try {
   }
   report.loaded=await page.evaluate(()=>window.flytastic);
   assert.ok(report.loaded.nearDetail.houses>=1&&report.loaded.nearDetail.trees>=1,'Photo-colored houses and trees become visible');
-  assert.equal(report.loaded.effectiveFlattened,!surface);
-  if(surface){assert.ok(report.loaded.nearDetail.terrain.readyGroups>0);assert.ok(report.loaded.nearDetail.terrain.groundCells>0);assert.equal(report.loaded.nearDetail.terrain.level,16);assert.equal(report.loaded.nearDetail.terrain.error,'');}
+  assert.equal(report.loaded.effectiveFlattened,true,'Released controls show nationwide scenery over ground terrain');
+  assert.equal(report.loaded.detailSurface,surface,'The flight terrain preference is retained');
   await useControl('#house-debug summary');
   await page.evaluate(()=>{
     window.houseUniformChanges=[];
@@ -73,17 +73,20 @@ try {
   await useControl('#fly','click');
   // Preserve the user's raised-surface preference while detail temporarily uses ground.
   await useControl('#flattened','uncheck');await useControl('#near-detail','check');await page.waitForTimeout(1000);
-  assert.equal(await page.evaluate(()=>window.flytastic.effectiveFlattened),!surface);
+  assert.equal(await page.evaluate(()=>window.flytastic.effectiveFlattened),true);
   assert.deepEqual(await page.evaluate(()=>window.flytastic.nearDetail.houseAppearance),{lights:1.75,ambient:.35,walls:'#336699'},'Appearance survives detail disable/enable');
   await useControl('#near-detail','uncheck');await page.waitForTimeout(1000);
   assert.equal(await page.evaluate(()=>window.flytastic.effectiveFlattened),false);
   await useControl('#flattened','check');
-  // Above-ground threshold, even where absolute altitude is already mountainous.
+  // Released controls keep view-based scenery at higher altitude; holding a
+  // flight key restores the lightweight near-ground activation threshold.
   pose.eye[1]=1.5;
   await page.goto(`${base}/?model=swisstopo&flattened=1&detail=1&houseLights=175&houseAmbient=35&houseWalls=%23336699${cameraHash(pose)}`);
   await page.waitForFunction(()=>window.flytastic?.ready,null,{timeout:120000});await page.waitForTimeout(4000);
   report.high=await page.evaluate(()=>window.flytastic);
-  assert.equal(report.high.nearDetail.active,false);
+  assert.equal(report.high.nearDetail.mode,'view');
+  await page.keyboard.down('w');await page.waitForFunction(()=>window.flytastic.nearDetail.mode==='flight');
+  assert.equal(await page.evaluate(()=>window.flytastic.nearDetail.active),true);assert.equal(await page.evaluate(()=>window.flytastic.nearDetail.radius),800);await page.keyboard.up('w');
   assert.equal(await page.locator('#house-lights').inputValue(),'175');
   assert.equal(await page.locator('#house-ambient').inputValue(),'35');
   assert.equal(await page.locator('#house-walls').inputValue(),'#336699');

@@ -7,7 +7,7 @@ export function createTileDetailTerrain(C,viewer,ground,surface) {
   if(C.VERSION!=='1.146.0')throw Error('Unsupported tile-detail renderer');
   const globe=viewer.scene.globe._surface,tileProvider=globe._tileProvider,originalRefine=tileProvider.canRefine;
   const groups=new Map(),demand=new Map(),infoCache=new Map(),groundData=new WeakSet();
-  let active=false,disposed=false,revision=0,renderFrame=-1,clip,origin,east,north;
+  let active=false,viewMode=false,disposed=false,revision=0,renderFrame=-1,clip,origin,east,north;
   const bounds=r=>[r.west,r.south,r.east,r.north];
   function groupFor(tile) {
     const scale=2**(tile.level-TILE_DETAIL.groupLevel),x=Math.floor(tile.x/scale),y=Math.floor(tile.y/scale),id=`${TILE_DETAIL.groupLevel}/${x}/${y}`;
@@ -16,6 +16,7 @@ export function createTileDetailTerrain(C,viewer,ground,surface) {
     return info;
   }
   tileProvider.canRefine=function(tile) {
+    if(viewMode)return originalRefine.call(this,tile);
     if(tile.level<TILE_DETAIL.groupLevel)return originalRefine.call(this,tile);
     if(!active||disposed)return false;
     const info=groupFor(tile),camera=viewer.camera.positionCartographic;
@@ -74,6 +75,7 @@ export function createTileDetailTerrain(C,viewer,ground,surface) {
   }
   return {
     provider,
+    setViewMode(value){viewMode=Boolean(value);},
     get selectionKey(){return [...groups.keys()].join(',');},
     get regions(){return [...groups.values()].map(({id,bounds})=>({id,bounds}));},
     setActive(value) {

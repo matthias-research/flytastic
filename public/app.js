@@ -7,6 +7,7 @@ import { wgsToSwiss } from './swiss-coordinates.js';
 import { configureMapNavigation } from './map-navigation.js';
 import { createGeographicLabels } from './geographic-labels.js';
 import {createHousePhotos} from './house-photos.js';
+import {flightDetailRadius} from './near-detail-policy.js';
 
 const $=id=>document.getElementById(id),surface=$('viewport'),params=new URLSearchParams(location.search);
 const modelId=params.get('model')==='swisstopo'?'swisstopo':params.get('model')==='original'?'original':$('model').value;
@@ -14,6 +15,7 @@ let flattened=params.get('flattened')!=='0';
 let nearDetail=params.get('detail')!=='0';
 let ambientOcclusion=params.get('ao')!=='0',materialDetail=params.get('materials')!=='0';
 let detailSurface=params.get('detailSurface')==='1';
+let flightRadius=flightDetailRadius(params.get('detailRadius'));
 const housePercent=(key,max)=>params.has(key)&&Number.isFinite(+params.get(key))?clamp(Math.round(+params.get(key)),0,max):100;
 let houseAppearance={lights:housePercent('houseLights',300)/100,ambient:housePercent('houseAmbient',200)/100,
   walls:/^#[0-9a-f]{6}$/i.test(params.get('houseWalls'))?params.get('houseWalls'):'#a6a194'};
@@ -49,6 +51,9 @@ function switchView(target,flat=flattened) {
 $('model').value=modelId;$('flattened').checked=flattened;
 $('swisstopo-settings').hidden=modelId!=='swisstopo';
 $('near-detail').checked=nearDetail;
+$('flight-radius').value=flightRadius;$('flight-radius-value').textContent=`${flightRadius} m`;$('flight-radius-settings').hidden=!nearDetail;
+$('flight-radius').oninput=()=>{flightRadius=flightDetailRadius($('flight-radius').value);$('flight-radius-value').textContent=`${flightRadius} m`;renderer?.setFlightRadius?.(flightRadius);};
+$('flight-radius').onchange=()=>{const url=new URL(location.href);url.searchParams.set('detailRadius',flightRadius);history.replaceState(null,'',url);};
 $('ambient-occlusion').checked=ambientOcclusion;$('building-materials').checked=materialDetail;
 $('detail-surface').checked=detailSurface;$('detail-surface-label').hidden=$('detail-surface-note').hidden=!nearDetail;
 $('house-debug').hidden=!nearDetail;
@@ -80,6 +85,7 @@ $('building-materials').onchange=()=>{
 if(modelId==='swisstopo'&&nearDetail)$('flattened').checked=!detailSurface;
 $('near-detail').onchange=()=>{
   nearDetail=$('near-detail').checked;renderer.setNearDetail(nearDetail,detailSurface);
+  $('flight-radius-settings').hidden=!nearDetail;
   $('flattened').disabled=nearDetail;$('flattened').checked=nearDetail?!detailSurface:flattened;
   $('house-debug').hidden=!nearDetail;
   $('detail-surface-label').hidden=$('detail-surface-note').hidden=!nearDetail;
@@ -234,6 +240,7 @@ function frame(now) {
   if(!document.hidden)metrics.frame(now);else metrics.previous=undefined;
   const dt=Math.min((now-frame.previous)/1000,.2)||0;frame.previous=now;
   const input=controls.input(dt);
+  renderer?.setFlightControlled?.(input.held||keys.size>0||Boolean(flight?.cruise));
   if(flight&&!resetting) {
     flight.speedLimit=+$('speed').value;
     flight.x=keys.has('KeyD')||keys.has('ArrowRight')?1:keys.has('KeyA')||keys.has('ArrowLeft')?-1:input.x;
@@ -253,7 +260,7 @@ function frame(now) {
   $('stats').textContent=status.description;notify(error||(resetting?'Loading departure…':'')||(now<noticeUntil?notice:'')||(status.loading?'Loading landscape…':''));
   if(modelId==='swisstopo') {
     const d=status.nearDetail;
-    $('near-detail-status').textContent=!nearDetail?'':d?.error?`Nearby scenery unavailable: ${d.error}`:d?.active?d.readyTiles?'Nearby scenery ready.':`Preparing nearby scenery${d.stage?` · ${d.stage}`:''}…`:'Detail appears below 450 m above ground.';
+    $('near-detail-status').textContent=!nearDetail?'':d?.error?`Scenery unavailable: ${d.error}`:!d?.active?'Loading scenery…':d.mode==='flight'?`Flight scenery · ${flightRadius} m radius${d.readyTiles?'':' · loading…'}`:d.readyTiles?'View-based scenery ready.':'Loading visible scenery…';
   }
   window.flytastic={...status,ready:!resetting,model:modelId,rendererId,navigationMode,winter,snowLine,labels:geographicLabels?.status,flattened:modelId==='swisstopo'?flattened:undefined,eye:[...state.eye],yaw:state.yaw,pitch:state.pitch,roll:state.roll,flightActive:Boolean(flight),clearance,error};
   requestAnimationFrame(frame);
@@ -271,6 +278,7 @@ async function boot() {
   updateHouseAppearance();
   if(modelId==='swisstopo'){
     renderer.setAmbientOcclusion(ambientOcclusion);renderer.setMaterialDetail(materialDetail);
+    renderer.setFlightRadius(flightRadius);$('flight-radius').disabled=false;
     $('ambient-occlusion').disabled=!renderer.ambientOcclusion.supported;
     $('ambient-occlusion').checked=renderer.ambientOcclusion.enabled;
     $('building-materials').disabled=false;

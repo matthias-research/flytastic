@@ -1,5 +1,6 @@
 // Distances are metres above/beside local ground, independent of sea level.
 export const DETAIL = Object.freeze({enter:450,exit:650,radius:800,fadeStart:500,fadeEnd:750,maxTiles:24,maxBytes:2*1024*1024,maxFeatures:8192});
+export function flightDetailRadius(value){return Number.isFinite(+value)&&value!==null?Math.max(200,Math.min(5000,Math.round(+value/100)*100)):DETAIL.radius;}
 export const TILE_DETAIL = Object.freeze({level:16,groupLevel:15,maxGroups:2,maxSources:128});
 export function regionsOverlap(a,b) {return a[0]<=b[2]&&a[2]>=b[0]&&a[1]<=b[3]&&a[3]>=b[1];}
 export function completeTileCoverage(found,regions) {

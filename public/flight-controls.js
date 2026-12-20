@@ -50,7 +50,7 @@ export function configureFlightControls({activate,brake,setHeight,setPitch}) {
   return {
     enable(){enabled=true;pad.setAttribute('aria-disabled','false');height.enable();pitch.enable();},
     reset(){if(pointer!==undefined&&pad.hasPointerCapture(pointer))pad.releasePointerCapture(pointer);pointer=undefined;x=y=0;height.reset();pitch.reset();},
-    input(dt){if(pointer===undefined){x*=Math.exp(-5*dt);y*=Math.exp(-5*dt);}return {x,y};},
+    input(dt){if(pointer===undefined){x*=Math.exp(-5*dt);y*=Math.exp(-5*dt);}return {x,y,held:pointer!==undefined};},
     render(status) {
       stick.style.transform=`translate(-50%,-50%) translate(${status.x*range(pad)}px,${-status.y*range(pad)*2}px)`;
       height.render(status.clearance);pitch.render(clamp(status.pitch,MIN_PITCH,MAX_PITCH)*180/Math.PI);

@@ -1,5 +1,6 @@
 import {houseColorUniforms,houseColorFragment} from './house-colors.js';
 import {buildingNoiseTexture,BUILDING_FINISH_GLSL,BUILDING_LIGHTING_GLSL} from './building-appearance.js';
+import {TREE_FINISH_GLSL,treeTextureDefine} from './tree-finish.js';
 import {DETAIL,TILE_DETAIL,detailNear,regionDistance} from './near-detail-policy.js';
 import {createDetailShaderWarmup} from './near-detail-shaders.js';
 import {createHouseTextures} from './house-textures.js';
@@ -9,10 +10,21 @@ function wallColor(C,value) {
   const color=C.Color.fromCssColorString(value);return new C.Cartesian3(color.red,color.green,color.blue);
 }
 const emptyCell=C=>new C.Cartesian4(1,1,-1,-1);
-function makeShader(C,kind,appearance,terrain,houseRecord,materialDetail=true) {
+export function createSceneryShader(C,kind,appearance,terrain,houseRecord,materialDetail=true,viewMode=false) {
   const clips=terrain?.clips();
   return new C.CustomShader({lightingModel:C.LightingModel.UNLIT,
-    uniforms:{...(kind==='textured'?houseColorUniforms(C,houseRecord.house,houseRecord.colors,Boolean(houseRecord.atlas)):{}),u_ready:{type:C.UniformType.FLOAT,value:0},u_age:{type:C.UniformType.FLOAT,value:0},
+    ...(kind==='trees'?{
+      varyings:{v_treeReference:C.VaryingType.VEC3},
+      vertexShaderText:`void vertexMain(VertexInput vsInput,inout czm_modelVertexOutput vsOutput) {
+        // Cesium 1.146: recover decoded source coordinates before instancing.
+        ProcessedAttributes original;initializeAttributes(original);
+        #ifdef USE_DEQUANTIZATION
+        dequantizationStage(original);
+        #endif
+        v_treeReference=original.positionMC;
+      }`,
+    }:{}),
+    uniforms:{...(kind==='textured'?houseColorUniforms(C,houseRecord.house,houseRecord.colors,Boolean(houseRecord.atlas)):{}),u_ready:{type:C.UniformType.FLOAT,value:0},u_age:{type:C.UniformType.FLOAT,value:0},u_layerOpacity:{type:C.UniformType.FLOAT,value:1},u_cameraRadius:{type:C.UniformType.FLOAT,value:0},
       ...(kind!=='trees'?{
         u_buildingNoise:{type:C.UniformType.SAMPLER_2D,value:buildingNoiseTexture(C)},
         u_materialDetail:{type:C.UniformType.FLOAT,value:materialDetail?1:0},
@@ -26,14 +38,15 @@ function makeShader(C,kind,appearance,terrain,houseRecord,materialDetail=true) {
         ...Object.fromEntries(Array.from({length:TILE_DETAIL.maxGroups*4},(_,i)=>[`u_tile${i}`,{type:C.UniformType.VEC4,value:clips.rectangles[i]||emptyCell(C)}])),
       }:{})},
     fragmentShaderText:`
-      ${kind!=='trees'?BUILDING_FINISH_GLSL+BUILDING_LIGHTING_GLSL:''}
+      ${kind!=='trees'?BUILDING_FINISH_GLSL+BUILDING_LIGHTING_GLSL:treeTextureDefine()+TREE_FINISH_GLSL}
       ${terrain?'bool inDetailTile(vec2 p,vec4 r){return p.x>=r.x&&p.y>=r.y&&p.x<=r.z&&p.y<=r.w;}':''}
       void fragmentMain(FragmentInput fsInput,inout czm_modelMaterial material) {
         vec3 world=(czm_inverseView*vec4(fsInput.attributes.positionEC,1.0)).xyz;
+        if(u_cameraRadius>0.0&&length(fsInput.attributes.positionEC)>u_cameraRadius)discard;
         ${terrain?`vec3 delta=world-u_tileOrigin;
         vec2 tilePoint=vec2(dot(delta,u_tileEast),dot(delta,u_tileNorth));
         if(!(${Array.from({length:TILE_DETAIL.maxGroups*4},(_,i)=>`inDetailTile(tilePoint,u_tile${i})`).join('||')}))discard;`:''}
-        float coverage=u_ready*min(u_age/0.45,1.0)*${terrain?'1.0':`(1.0-smoothstep(${DETAIL.fadeStart}.0,${DETAIL.fadeEnd}.0,length(fsInput.attributes.positionEC)))`};
+        float coverage=u_layerOpacity*u_ready*min(u_age/0.45,1.0)*${terrain||viewMode?'1.0':`(1.0-smoothstep(${DETAIL.fadeStart}.0,${DETAIL.fadeEnd}.0,length(fsInput.attributes.positionEC)))`};
         // Opaque screen-door transition retains depth and avoids transparency sorting.
         vec2 p=mod(floor(gl_FragCoord.xy),4.0);
         float threshold=(mod(p.x,2.0)*8.0+mod(p.y,2.0)*4.0+floor(p.x/2.0)*2.0+floor(p.y/2.0)+0.5)/16.0;
@@ -61,7 +74,7 @@ function makeShader(C,kind,appearance,terrain,houseRecord,materialDetail=true) {
           finish=abs(local.z)<0.3?facadeFinish(surfacePosition,local,distanceToEye):roofFinish(surfacePosition.xy,distanceToEye);
           ${kind==='textured'?'finish=mix(1.0,finish,untextured);':''}
         }`:
-        'float shade=0.72+0.22*max(dot(local,normalize(vec3(.4,-.8,.6))),0.0)+0.06*max(local.z,0.0);'}
+        'color=treeFinish(color,v_treeReference,fsInput.attributes.normalEC,fsInput.attributes.positionEC);float shade=1.0;'}
         // HIGHLIGHT preserves the source red/yellow roof classification above.
         // Undo Cesium's later feature multiplication (same pinned adapter as SwissExplorer).
         ${kind==='textured'?'material.diffuse=color*shade*finish;':kind==='houses'?`#ifdef HDR
@@ -83,8 +96,9 @@ const leaves=content=>content.innerContents?.length?content.innerContents.flatMa
 export function createNearDetail(C,viewer,{workerFactory=()=>new Worker(new URL('./near-detail-worker.js',import.meta.url),{type:'module',credentials:'same-origin'}),warmupFactory=createDetailShaderWarmup,terrain,excludeHouse,materialDetail=true}={}) {
   const entries=new Map(),failed=new Map();
   const appearance={lights:1,ambient:1,walls:'#a6a194'};
+  let visible=true,cameraRadius=0;
   const warmup=warmupFactory(C,viewer);
-  const textures=createHouseTextures(C,viewer,record=>makeShader(C,'textured',appearance,terrain,record,materialDetail),warmup,excludeHouse);
+  const textures=createHouseTextures(C,viewer,record=>{const shader=createSceneryShader(C,'textured',appearance,terrain,record,materialDetail);shader.setUniform('u_layerOpacity',visible?1:0);shader.setUniform('u_cameraRadius',cameraRadius);return shader;},warmup,excludeHouse);
   let worker,disposed=false,active=false,selection=0,job=0,busy,center,lastNow=0,nextSelect=0,nextAdmission=0,cooldown=0;
   let selected=[],selecting=false,error='',completed=0,cached=0,failures=0,clearance,stage='waiting';
   let requestedGroupKey='',selectedGroupKey='',clipSignature='';
@@ -145,7 +159,7 @@ export function createNearDetail(C,viewer,{workerFactory=()=>new Worker(new URL(
     };
   }
   async function install(entry) {
-    const tile=entry.tile;entry.shader=makeShader(C,tile.kind,appearance,terrain,undefined,materialDetail);
+    const tile=entry.tile;entry.shader=createSceneryShader(C,tile.kind,appearance,terrain,undefined,materialDetail);entry.shader.setUniform('u_layerOpacity',visible?1:0);entry.shader.setUniform('u_cameraRadius',cameraRadius);
     entry.ibl=new C.ImageBasedLighting({imageBasedLightingFactor:new C.Cartesian2(0,0)});
     // These models use our UNLIT photo shader. Cesium 1.146 otherwise generates
     // an unused BRDF lookup texture even when both IBL factors are zero, forcing
@@ -189,6 +203,8 @@ export function createNearDetail(C,viewer,{workerFactory=()=>new Worker(new URL(
     viewer.scene.primitives.add(tileset);
   }
   return {
+    setRadius(value){cameraRadius=Math.max(0,Number(value)||0);for(const entry of entries.values())for(const shader of [entry.shader,...(entry.customModels||[]).map(m=>m.shader)].filter(s=>s&&!s.isDestroyed()))shader.setUniform('u_cameraRadius',cameraRadius);},
+    setVisible(value){visible=Boolean(value);for(const entry of entries.values())for(const shader of [entry.shader,...(entry.customModels||[]).map(m=>m.shader)].filter(s=>s&&!s.isDestroyed()))shader.setUniform('u_layerOpacity',visible?1:0);},
     pickHouse(x,y) {
       const picked=viewer.scene.pick(new C.Cartesian2(x,y));
       const customSource=picked?.id?.houseSource;
@@ -280,7 +296,7 @@ export function createNearDetail(C,viewer,{workerFactory=()=>new Worker(new URL(
         }
       }
     },
-    get status(){const terrainStatus=terrain?.status;return {enabled:true,active,clearance,residentTiles:entries.size,readyTiles:[...entries.values()].filter(e=>e.ready&&e.terrainReady&&!e.gpuPending?.size).length,
+    get status(){const terrainStatus=terrain?.status;return {enabled:true,active,mode:'flight',radius:cameraRadius||DETAIL.radius,clearance,residentTiles:entries.size,readyTiles:[...entries.values()].filter(e=>e.ready&&e.terrainReady&&!e.gpuPending?.size).length,
       houses:[...entries.values()].filter(e=>e.ready&&e.terrainReady&&!e.gpuPending?.size&&e.tile.kind==='houses').length,trees:[...entries.values()].filter(e=>e.ready&&e.terrainReady&&!e.gpuPending?.size&&e.tile.kind==='trees').length,
       customHouses:[...entries.values()].reduce((n,e)=>n+(e.customModels||[]).filter(m=>m.ready).length,0),
       selectedTiles:selected.length,preparing:Boolean(busy),stage,completed,cached,failures,error:error||terrainStatus?.error||'',shaders:warmup.status,houseAppearance:{...appearance},terrain:terrainStatus};},

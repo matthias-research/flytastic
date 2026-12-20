@@ -42,6 +42,14 @@ test('ground provenance follows native upsampling and incomplete provisional cel
   f.globe._tilesToRender.push({...tile,x:tile.x+1,data:{terrainData:{}}});f.viewer.scene._frameState.frameNumber++;
   assert.equal(f.controller.clips().rectangles.length,0,'Do not draw through a provisional raised sibling');f.controller.dispose();
 });
+
+test('view streaming bypasses the local terrain refinement gate and flight restores it',()=>{
+  const f=fixture();
+  f.controller.setViewMode(true);assert.equal(f.tileProvider.canRefine(f.parent),true);
+  assert.equal(f.tileProvider.canRefine({...f.parent,x:0,y:0}),true,'Distant terrain is not held at the local coverage boundary');
+  f.controller.setViewMode(false);assert.equal(f.tileProvider.canRefine(f.parent),false);
+  f.controller.dispose();assert.equal(f.tileProvider.canRefine,f.original);
+});
 test('complete-cell discovery includes both layers across the whole rectangle, sharing overlapping source tiles',()=>{
   const source=(url,region)=>({url,boundingVolume:{region}});
   const result=completeTileCoverage([source('house-left',[0,0,1,1]),source('tree-right',[1,0,2,1]),source('shared',[.9,0,1.1,1]),source('unrelated',[5,5,6,6])],
