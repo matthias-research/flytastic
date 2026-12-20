@@ -67,6 +67,8 @@ aside{max-height:calc(100dvh - 270px);overflow-y:auto;scrollbar-width:thin}
 #osm-panel summary{cursor:pointer;color:#d4b9ff;padding:12px 0}
 #osm-panel label.checkbox-label{margin:0;min-height:32px;font-size:13px;cursor:pointer}
 #osm-layers{padding:4px 0 12px 12px}
+#osm-names{border-top:1px solid #514b5b;padding:8px 0 12px}
+#osm-names label:has(:disabled){color:#aaa4b5}
 #osm-layers span{width:28px;margin-left:auto}
 #osm-rail ~ span{outline:1px solid #b2aebc}
 @media(pointer:coarse){#osm-panel label.checkbox-label{min-height:44px}}

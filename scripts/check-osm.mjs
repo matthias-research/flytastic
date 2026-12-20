@@ -34,6 +34,10 @@ try{
     console.log(state.osm,state.error,state.glError);
     assert.equal(state.osm.error,'');assert.equal(state.error,'');assert.equal(state.glError,0);
     assert.equal(requests,1);assert.ok(await page.isVisible('#overlay-credits'));
+    const labels=state.labels.routes;
+    assert.ok(labels.some(l=>l.layer==='tunnels')&&labels.some(l=>l.layer==='primary'));
+    assert.equal(new Set(labels.map(l=>l.name)).size,labels.length);
+    assert.ok(!labels.some(l=>l.layer==='local'),'Hide minor street labels at altitude');
     const overview=await shot('interlaken');
     const ink=await page.evaluate(async png=>{
       const image=new Image();image.src='data:image/png;base64,'+png;await image.decode();
@@ -51,6 +55,11 @@ try{
     },overview.toString('base64'));
     assert.ok(ink.red>100&&ink.orange>100,'Visible trail and motorway colors on the terrain');
     await page.click('#view-menu');await page.uncheck('#osm-trails');
+    await page.uncheck('#osm-street-names');
+    await wait(()=>window.flytastic.labels.routes.length&&window.flytastic.labels.routes.every(l=>l.layer==='tunnels'));
+    await page.uncheck('#osm-tunnel-names');
+    await wait(()=>!window.flytastic.labels.routes.length);
+    assert.equal(requests,1,'Toggling names reuses the line geometry');
     await page.fill('#osm-opacity','45');
     await wait(()=>window.flytastic.osm.opacity===.45);
     await shot('menu');
@@ -60,6 +69,9 @@ try{
     await page.reload();
     await wait(()=>window.flytastic?.ready&&window.flytastic.osm.count>1000&&!window.flytastic.osm.loading);
     assert.equal(await page.isChecked('#osm-trails'),false);
+    assert.equal(await page.isChecked('#osm-street-names'),false);
+    assert.equal(await page.isChecked('#osm-tunnel-names'),false);
+    assert.equal(await page.evaluate(()=>window.flytastic.labels.routes.length),0);
     assert.equal(await page.inputValue('#osm-opacity'),'45');
     await page.click('#view-menu');await page.click('#osm-panel summary');
     await page.check('#osm-all');await page.uncheck('#osm-all');
@@ -71,6 +83,7 @@ try{
     await wait(()=>window.flytastic.nearDetail?.readyTiles>0);
     await page.waitForTimeout(2500);
     await shot('low');
+    assert.ok(await page.evaluate(()=>window.flytastic.labels.routes.some(l=>l.layer==='local')));
     await page.evaluate(()=>window.flytasticMetrics.reset());
     await page.keyboard.press('Space');
     await wait(()=>window.flytastic.flightActive);
@@ -79,6 +92,25 @@ try{
     console.log('Flight',await page.evaluate(()=>window.flytasticMetrics.snapshot()));
     assert.equal(await page.evaluate(()=>window.flytastic.glError),0);
     assert.equal(await page.evaluate(()=>window.flytastic.error),'');
+    // Fly east along a long surface stretch of the A8 and the Rugen tunnel.
+    // The point stays fixed early in flight. Its first change must be a
+    // discrete jump along the route, with no intermediate animation frames.
+    for(const [layer,name,longitude] of [['motorway','A8',7.855],['tunnels','Rugen',7.843]]){
+      const pose=cameraFromGeographic({longitude,latitude:46.6719,height:1100,heading:Math.PI/2,pitch:-.83});
+      pose.speed=360;
+      await page.goto(base+'/?model=swisstopo&detail=0&peaks=0&villages=0&osm='+layer+cameraHash(pose));
+      await page.waitForFunction(n=>window.flytastic?.labels?.routes?.some(l=>l.name===n),name);
+      await page.waitForTimeout(1200);
+      const before=await page.evaluate(n=>window.flytastic.labels.routes.find(l=>l.name===n),name);
+      await page.keyboard.press('Space');
+      await page.waitForTimeout(700);
+      assert.deepEqual(await page.evaluate(n=>window.flytastic.labels.routes.find(l=>l.name===n),name),before);
+      const moved=await page.waitForFunction(({name,longitude})=>window.flytastic.labels.routes.find(l=>l.name===name&&l.longitude!==longitude),
+        before,{timeout:15000});
+      const delta=(await moved.jsonValue()).longitude-before.longitude;
+      assert.ok(delta>.00065,`${name} should jump at least 50 m on its first move`);
+      await shot(layer);
+    }
     await page.route('**/overlays/interlaken.json',r=>r.fulfill({status:200,contentType:'application/json',body:'{}'}));
     await page.goto(base+'/?model=swisstopo&detail=0&osm=all');
     await wait(()=>window.flytastic?.ready&&window.flytastic.osm.error);

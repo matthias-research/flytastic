@@ -1,5 +1,6 @@
 import { wgsToSwiss } from './swiss-coordinates.js';
 import { overlaps, labelBox } from './overlay-layout.js';
+import {createRouteLabels} from './route-labels.js';
 import { validatePlaceFlags, validateVillageFlags, resolvePlaceFlag, fetchFlagBytes } from './overlay-flags.js';
 
 // One bounded canvas overlay shared by both renderers. Terrain reads use only
@@ -10,6 +11,7 @@ export function createGeographicLabels(renderer,setCredit) {
   const controller=new AbortController(),signal=controller.signal;
   const groups={villages:[],peaks:[]},enabled={},status={villages:'loading',peaks:'loading',flags:'loading',villageFlags:'loading',villageImages:0,shown:0};
   const loadErrors={};
+  const drawRoutes=createRouteLabels(renderer);
   let selected=[],next=0,flags,image,villageFlags,villageImage,destroyed=false;
   const controls={villages:document.getElementById('village-names'),peaks:document.getElementById('mountain-peaks')};
   const params=new URLSearchParams(location.search);
@@ -87,7 +89,7 @@ export function createGeographicLabels(renderer,setCredit) {
   load('villages','villages.json');load('peaks','peaks.json');
   return {
     get status(){return {...status,errors:{...loadErrors},enabled:{...enabled},counts:{villages:groups.villages.length,peaks:groups.peaks.length}};},
-    frame(state,now) {
+    frame(state,now,clearance) {
       const width=canvas.clientWidth,height=canvas.clientHeight,dpr=Math.min(devicePixelRatio,2);
       if(canvas.width!==Math.round(width*dpr)||canvas.height!==Math.round(height*dpr)){canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr);}
       ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,width,height);status.shown=0;
@@ -131,6 +133,8 @@ export function createGeographicLabels(renderer,setCredit) {
         if(hasFlag)ctx.drawImage(flag.sheet==='village'?villageImage:image,...flag.rect,pixel.x-14,pixel.y-47,28,28);
         if(++status.shown>=48)break;
       }
+      status.routes=drawRoutes(ctx,state,now,width,height,blocked,48-status.shown,clearance);
+      status.shown+=status.routes.length;
     },
     dispose(){destroyed=true;controller.abort();ctx.clearRect(0,0,canvas.width,canvas.height);},
   };

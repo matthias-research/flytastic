@@ -267,7 +267,7 @@ function frame(now) {
   controls.render({active:Boolean(flight),navigationMode,cruise:flight?.cruise??false,x:flight?.x??0,y:flight?.y??0,speed:flight?flight.state.velocity*flight.speed:0,clearance:flight?.clearance??Math.max(1,clearance*1000),pitch:state.pitch});
   const status=renderer.frame(state,now),error=failure||status.error;
   reportOsm?.(status.osm);
-  try{geographicLabels?.frame(state,now);}catch(error){console.warn('Geographic labels disabled:',error);geographicLabels?.dispose();geographicLabels=null;$('overlay-status').textContent='Geographic labels unavailable.';$('village-names').disabled=$('mountain-peaks').disabled=true;overlayCredit('labels',false);}
+  try{geographicLabels?.frame(state,now,clearance);}catch(error){console.warn('Geographic labels disabled:',error);geographicLabels?.dispose();geographicLabels=null;$('overlay-status').textContent='Geographic labels unavailable.';$('village-names').disabled=$('mountain-peaks').disabled=true;overlayCredit('labels',false);}
   $('position').textContent=`${state.eye[0].toFixed(2)} E / ${(-state.eye[2]).toFixed(2)} N`;
   $('mobile-height').textContent=Math.round(state.eye[1]*1000).toLocaleString();$('mobile-speed').textContent=$('flight-speed').textContent.replace(/[^0-9.,]/g,'');
   $('altitude').textContent=`${Math.round(state.eye[1]*1000).toLocaleString()} m`;

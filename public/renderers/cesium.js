@@ -110,7 +110,8 @@ export function createRenderer({canvas,host,credits}) {
       groundSampler=createFlightTerrain(C,viewer,base);
       osm=createOsmOverlay(C,viewer);
     },
-    setOsm(layers,opacity){osm.set(layers,opacity);},
+    setOsm(...options){osm.set(...options);},
+    get labelRoutes(){return osm.labelRoutes;},
     setWinter(enabled,line) {
       snowMaterial.uniforms.snowLine=line;
       const material=enabled?snowMaterial:undefined;

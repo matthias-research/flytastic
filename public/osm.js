@@ -9,6 +9,8 @@ export const osmLayers=[
   {id:'tunnels',label:'Tunnel',color:'#c9dcff',width:3,dash:18,alpha:.6},
 ];
 
+export const streetLayers=['motorway','primary','secondary','local'];
+
 export function osmLayer(tags){
   if(tags.area==='yes'||tags.indoor==='yes')return;
   let layer;
@@ -39,7 +41,10 @@ export function osmSettings(params){
 export function configureOsmControls(renderer,showInterlaken,setCredit){
   const byId=id=>document.getElementById(id);
   const all=byId('osm-all'),range=byId('osm-opacity'),status=byId('osm-status');
-  const initial=osmSettings(new URLSearchParams(location.search));
+  const streets=byId('osm-street-names'),tunnels=byId('osm-tunnel-names');
+  const params=new URLSearchParams(location.search),initial=osmSettings(params);
+  streets.checked=params.get('streetNames')!=='0';tunnels.checked=params.get('tunnelNames')!=='0';
+  streets.onchange=tunnels.onchange=()=>update(true);
   range.value=initial.opacity;
   const inputs=osmLayers.map(layer=>{
     const row=document.createElement('label'),input=document.createElement('input'),sample=document.createElement('span');
@@ -54,13 +59,18 @@ export function configureOsmControls(renderer,showInterlaken,setCredit){
     const layers=inputs.filter(input=>input.checked).map(input=>input.value);
     all.checked=layers.length===inputs.length;all.indeterminate=layers.length>0&&!all.checked;
     byId('osm-opacity-value').textContent=range.value+'%';
-    renderer.setOsm(layers,+range.value/100);
+    streets.disabled=!layers.some(id=>streetLayers.includes(id));
+    tunnels.disabled=!layers.includes('tunnels');
+    renderer.setOsm(layers,+range.value/100,streets.checked,tunnels.checked);
     setCredit(layers.length>0);
     if(!save)return;
     const url=new URL(location.href);
     if(layers.length)url.searchParams.set('osm',all.checked?'all':layers.join(','));
     else url.searchParams.delete('osm');
     url.searchParams.set('osmOpacity',range.value);
+    for(const [key,input] of [['streetNames',streets],['tunnelNames',tunnels]]){
+      if(input.checked)url.searchParams.delete(key);else url.searchParams.set(key,'0');
+    }
     history.replaceState(null,'',url);
   }
   function selectAll(checked){

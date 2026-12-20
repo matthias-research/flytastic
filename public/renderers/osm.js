@@ -1,4 +1,5 @@
-import {osmLayer,osmLayers} from '../osm.js';
+import {osmLayer,osmLayers,streetLayers} from '../osm.js';
+import {buildLabelRoutes} from '../route-labels.js';
 
 // The projected footprint narrows considerably at flight angles. Reserve
 // one extra pixel on each side for a soft edge against bright photography.
@@ -34,7 +35,7 @@ export function createOsmOverlay(C,viewer){
     request?.abort();request=undefined;loaded=false;
     for(const group of groups){
       for(const batch of group.batches)viewer.scene.groundPrimitives.remove(batch);
-      group.batches=[];group.ways=[];group.next=0;
+      group.batches=[];group.ways=[];group.next=0;group.routes=undefined;
     }
   }
   function fail(reason){
@@ -50,7 +51,7 @@ export function createOsmOverlay(C,viewer){
       if(controller.signal.aborted)return;
       if(data.format!=='flytastic-ways-v1'||!Array.isArray(data.ways)||!data.ways.length)throw Error('Invalid Interlaken extract');
       const lookup=new Map(groups.map(g=>[g.style.id,g]));
-      for(const {tags,coordinates} of data.ways)lookup.get(osmLayer(tags))?.ways.push(coordinates);
+      for(const way of data.ways)lookup.get(osmLayer(way.tags))?.ways.push(way);
       loaded=true;request=undefined;
     }catch(e){if(!controller.signal.aborted)fail(e);}
   }
@@ -58,7 +59,7 @@ export function createOsmOverlay(C,viewer){
     const {style,ways}=group,instances=[];
     let vertices=0;
     while(group.next<ways.length&&vertices<4096){
-      const positions=C.Cartesian3.fromDegreesArray(ways[group.next++]);
+      const positions=C.Cartesian3.fromDegreesArray(ways[group.next++].coordinates);
       vertices+=positions.length;
       instances.push(new C.GeometryInstance({geometry:new C.GroundPolylineGeometry({positions,width:style.width+2})}));
     }
@@ -69,10 +70,16 @@ export function createOsmOverlay(C,viewer){
     })));
   }
   return {
-    set(layers,alpha){
+    get labelRoutes(){
+      if(!loaded||!opacity)return [];
+      return groups.filter(g=>g.enabled&&g.names&&g.next===g.ways.length&&g.batches.every(b=>b.ready))
+        .map(g=>g.routes??=buildLabelRoutes(g.style.id,g.ways));
+    },
+    set(layers,alpha,streetNames,tunnelNames){
       opacity=alpha;error='';
       for(const group of groups){
         group.enabled=layers.includes(group.style.id);
+        group.names=group.style.id==='tunnels'?tunnelNames:streetNames&&streetLayers.includes(group.style.id);
         for(const batch of group.batches){
           batch.show=group.enabled&&opacity>0;
           batch.appearance.material.uniforms.color.alpha=opacity*(group.style.alpha??1);

@@ -156,6 +156,18 @@ Use the checkboxes for individual road classes, paths, railways and tunnels.
 and opacity, for example `/?model=swisstopo&osm=all&osmOpacity=85` or
 `/?model=swisstopo&osm=primary,secondary,trails`.
 
+**Strassennamen** and **Tunnelnamen** start enabled for their respective
+line layers. Hide them independently with `streetNames=0` or `tunnelNames=0`.
+The dot stays pinned to one point on the route while it is inside the central
+80% of the view on both axes and within range of the camera. If either limit
+is crossed, the label jumps to a visible stretch within range or hides if
+none is available. The 3D distance limit is 1.5 km up to 500 m above ground,
+then three times the camera's height above ground. Short and minor roads
+have tighter limits. Short streets retain a midpoint anchor. Labels yield to terrain,
+settlements, peaks and controls. Tunnel labels prefer the OSM `tunnel:name`
+tag and fall back to the name of the way. Motorways without a name can
+display a route number such as A8.
+
 The viewer loads [the local OSM extract](public/overlays/interlaken.json) on
 first use. The snapshot includes complete ways intersecting the query area
 (7.78–7.955° E, 46.625–46.735° N). Coverage ends around Interlaken.
