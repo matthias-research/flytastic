@@ -353,6 +353,10 @@ and licences are retained in `public/overlays/`; the viewer links OSM attributio
 and individual flag credits. Missing images leave text labels available.
 
 At most 48 labels share the screen, including depth-tested house numbers.
+In Swisstopo Walk mode with 3D scenery enabled, Cesium also depth-tests
+village names and flags, mountain peaks, street names and tunnel labels.
+Nearby buildings and trees cover the parts behind them. The shared layout
+still reserves each label's space so other labels keep their priority.
 For settlements and peaks, candidate selection starts up to four times per
 second and yields at a 1 ms budget per frame. The previous selection stays
 visible and follows the camera while the next one is prepared. A worker
@@ -428,9 +432,15 @@ and the flight benchmark.
 
 Use **Where in Switzerland?** to search for towns, summits and street addresses
 through geo.admin.ch, using the search interface from Swiss Explorer. Select a
-result with the mouse or arrow keys and Enter. Flight pauses and the camera
-opens a terrain-aware view of the place in either version; the view is saved in
-the URL. Search requires internet access, including in the original version.
+result with the mouse or arrow keys and Enter. Both search and **Mein Standort**
+place you at the destination in **Gehen**, standing still and looking straight
+ahead. Search starts you 30 m above ground. **Mein Standort** and manual entry
+into **Gehen** start at 5 m. Swisstopo raises the camera as needed to clear
+roofs. For municipalities, search prefers the matching town label
+within the municipality's bounds. If none is available, it uses a matching
+settlement from the search results or keeps the municipality's reference point.
+The camera position is saved in the URL.
+Search requires internet access, including in the original version.
 Escape dismisses results, and the clear button resets the search.
 
 Enable **Winter** for shader-based snow cover in either version. **Snow line**
@@ -457,8 +467,8 @@ On touch screens, drag to pan or pinch to zoom. A landscape click, drag or wheel
 gesture stops flight and controls the map immediately, without a separate pause
 or activation click. Map gestures work in both renderers and save the camera in
 the URL. Zoom stays above terrain and within the map bounds (up to 20 km altitude).
-Search input and settings leave the navigation mode alone; choosing a result
-opens its map view. Native Cesium camera inputs stay disabled so a shared
+Typing a search leaves the navigation mode unchanged until you select a result.
+Native Cesium camera inputs stay disabled so a shared
 terrain-anchored controller can preserve the same camera through every handoff.
 
 Use **Start cruise**, Space, or the flight joystick
@@ -471,8 +481,8 @@ departure or Reset view to return. Flight pauses when the window loses focus.
 
 ### Walk
 
-Check **Walk** above the joysticks to stop, level the view and descend at the
-current position. The camera keeps its heading. Uncheck it to stop and climb
+Select **Gehen** above the joysticks to stop, level the view and set a target
+height of 5 m above ground. The camera keeps its heading. Select **Fliegen** to stop and climb
 back to the previous flight clearance. Dragging or zooming the map still pauses
 movement. The next joystick or keyboard movement uses the selected mode.
 
@@ -484,19 +494,17 @@ movement. The next joystick or keyboard movement uses the selected mode.
 | Right slider | 2 m at the bottom, 10 m halfway, 100 m at the top |
 
 Use A/D to turn, W to advance, S to brake, Q/E to lower or raise the target,
-Space to toggle cruise and Escape to pause. The height beside **Walk** is the
-target above ground. The middle stick ignores the first 20% of sideways travel
+Space to toggle cruise and Escape to pause. The height beside the mode controls is the
+target above bare ground. The middle stick ignores the first 20% of sideways travel
 on either side of centre. Steering increases proportionally beyond that point.
 
-Walk follows the ground and passes through trees and buildings by default.
-With Swiss 3D scenery enabled, check **Collide with houses** below **Walk**
-to stop before walls. Turn toward an open path, raise the camera at least 2 m
-above the roof, or uncheck the box to pass through. Trees remain passable.
+Swisstopo Walk keeps the camera at least 25 cm above the roof height map,
+even when 3D scenery is hidden. The camera climbs only when that minimum
+exceeds the terrain target. Trees do not affect movement or height.
 
-Only when house collisions are enabled, a worker reads nearby swisstopo building
-geometry into a local 128 m square grid at 0.25 m resolution. The grid allows
-a 40 cm radius around the walker. Conservative roof bounds can stop you a
-little early at edges. Movement waits if collision coverage is unavailable.
+A worker reads nearby swisstopo building geometry into a 128 m square grid
+at 0.25 m resolution. Roof edges include a 40 cm margin. Movement waits
+while coverage for the next step is unavailable.
 Run `npm run test:walk` for Chrome checks in Interlaken.
 
 ## Implementation

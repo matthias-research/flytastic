@@ -33,7 +33,7 @@ aside{max-height:calc(100dvh - 270px);overflow-y:auto;scrollbar-width:thin}
 #overlay-credits a{color:inherit}#overlay-credits[hidden]{display:none}
 
 /* Place search, adapted from Swiss Explorer. */
-.place-search { position: fixed; top: 110px; right: 42px; z-index: 5; width: 350px; flex: none;
+.place-search { position: fixed; top: 110px; right: 42px; z-index: 8; width: 350px; flex: none;
   color: #26372b; font: 14px/1.4 system-ui, sans-serif; }
 .search-field { display: flex; align-items: center; gap: 10px; padding: 0 12px;
   background: #fffffff5; border: 1px solid #d8dfd5; border-radius: 12px;
@@ -104,9 +104,11 @@ aside{top:calc(max(16px,env(safe-area-inset-top)) + 112px);left:max(16px,env(saf
 #house-geometry{font-size:12px;color:#b2aebc}
 
 .house-photo-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.house-photo-actions button{min-height:44px}
-.movement-mode{display:flex;align-items:center;justify-content:space-between;margin:-6px 0 5px;font-size:13px;font-variant-numeric:tabular-nums;color:#cdc6d9}
-.movement-mode label{display:flex;align-items:center;gap:8px;cursor:pointer;min-height:32px;margin:0;letter-spacing:0;font:600 14px system-ui;color:#f3eff9}
-.movement-mode[hidden]{display:none}
+.movement-mode{display:flex;align-items:center;gap:14px;border:0;padding:0;margin:-6px 0 5px;font-size:13px;font-variant-numeric:tabular-nums;color:#cdc6d9;white-space:nowrap}
+.movement-mode label{display:flex;align-items:center;gap:6px;cursor:pointer;min-height:32px;margin:0;letter-spacing:0;font:600 14px system-ui;color:#f3eff9}
+#movement-height{margin-left:auto}
 .movement-mode input{width:17px;height:17px;margin:0;accent-color:#c6a8fb;cursor:pointer}
+@media(max-width:600px),(max-height:480px){.movement-mode{gap:10px}.movement-mode label{font-size:13px;gap:5px}}
 @media(pointer:coarse){.movement-mode label{min-height:40px}}
-@media(max-width:600px) and (min-height:481px){#house-card,#message{bottom:224px}body:has(#walk-collision-settings:not([hidden])) :is(#house-card,#message){bottom:266px}}
+@media(max-width:600px){#message{bottom:224px}}
+@media(max-width:600px) and (min-height:481px){#house-card{bottom:224px}}

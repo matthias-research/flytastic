@@ -13,7 +13,8 @@ const rotate=(v,axis,angle)=>{
 
 // Coordinates match the flight camera: kilometres, east/up/negative-north.
 export class MapCamera {
-  constructor(state,{ground,bounds,pick=()=>undefined,size}){Object.assign(this,{state,ground,bounds,pick,size});}
+  constructor(state,{ground,bounds,pick=()=>undefined,size,isWalkMode=()=>false}){Object.assign(this,{state,ground,bounds,pick,size,isWalkMode});}
+  get minimumClearance(){return this.isWalkMode() ? .002 : .035;}
   ray(point) {
     const {yaw,pitch,roll}=this.state,{width,height}=this.size();
     const s=Math.sin(yaw),c=Math.cos(yaw),sp=Math.sin(pitch),cp=Math.cos(pitch),cr=Math.cos(roll),sr=Math.sin(roll);
@@ -30,6 +31,18 @@ export class MapCamera {
     return Math.abs(ray[1])>1.e-6&&distance>0&&distance<150?add(this.state.eye,scale(ray,distance)):undefined;
   }
   anchor(point) {
+    const anchor=this.terrainAnchor(point);
+    if(!this.isWalkMode())return anchor;
+    // A level street view can pick a hillside kilometres away. Keep zoom
+    // and orbit local while preserving nearby terrain picks.
+    const {eye}=this.state,ground=this.height(eye[0],-eye[2]);
+    if(!Number.isFinite(ground))return anchor;
+    const reach=4*Math.max(this.minimumClearance,eye[1]-ground);
+    const dx=anchor[0]-eye[0],dz=anchor[2]-eye[2],distance=Math.hypot(dx,dz);
+    if(distance<=reach)return anchor;
+    return [eye[0]+dx*reach/distance,ground,eye[2]+dz*reach/distance];
+  }
+  terrainAnchor(point) {
     const picked=this.pick(point.x,point.y);
     if(picked?.every(Number.isFinite))return picked;
     const eye=this.state.eye,ray=this.ray(point);
@@ -59,11 +72,11 @@ export class MapCamera {
     const eye=this.state.eye,[w,s,e,n]=this.bounds();
     eye[0]=clamp(eye[0],w+.05,e-.05);eye[2]=clamp(eye[2],-n+.05,-s-.05);
     const ground=this.height(eye[0],-eye[2]);
-    eye[1]=clamp(eye[1],Number.isFinite(ground)?ground+.035:.035,20);
+    eye[1]=clamp(eye[1],(Number.isFinite(ground)?ground:0)+this.minimumClearance,20);
   }
   startFixedPan(point,anchor) {
     const {eye,yaw}=this.state;
-    const clearance=Math.max(.035,eye[1]-(this.height(eye[0],-eye[2])??(eye[1]-.65)));
+    const clearance=Math.max(this.minimumClearance,eye[1]-(this.height(eye[0],-eye[2])??(eye[1]-.65)));
     const pixel=2*Math.tan(Math.PI/6)/Math.max(1,this.size().height);
     // A ground plane seen edge-on can span kilometres in a single pixel.
     // Limit each axis to four times the local top-down scale.
@@ -86,6 +99,7 @@ export class MapCamera {
     };
   }
   pan(from,to,anchor) {
+    if(this.isWalkMode())return this.startFixedPan(from,anchor)(from,to);
     const a=this.plane(from,anchor[1]),b=this.plane(to,anchor[1]);
     if(a&&b)this.state.eye=add(this.state.eye,subtract(a,b));
     else {
@@ -108,8 +122,8 @@ export class MapCamera {
   }
 }
 
-export function configureMapNavigation({element,state,ground,bounds,pick,activate,enabled,onChange,lockMousePan=false}) {
-  const camera=new MapCamera(state,{ground,bounds,pick,size:()=>({width:element.clientWidth,height:element.clientHeight})});
+export function configureMapNavigation({element,state,ground,bounds,pick,activate,enabled,onChange,lockMousePan=false,isWalkMode}) {
+  const camera=new MapCamera(state,{ground,bounds,pick,isWalkMode,size:()=>({width:element.clientWidth,height:element.clientHeight})});
   const pointers=new Map();let anchor,orbit=false,pinch,fixedPan;
   const point=e=>{const r=element.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top};};
   const pair=()=>{

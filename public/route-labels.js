@@ -129,6 +129,10 @@ function place(pixel,width,height,textWidth,blocked){
   return box;
 }
 
+function routeStyle(ctx){
+  ctx.font='600 12px "Segoe UI",sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+}
+
 function draw(ctx,pixel,item){
   const {x,y}=pixel,tunnel=item.route.layer==='tunnels';
   const color=tunnel?'#c9dcff':item.route.layer==='motorway'?'#ffbd87':'#fff';
@@ -148,7 +152,7 @@ export function createRouteLabels(renderer){
   return function frame(ctx,state,now,width,height,blocked,limit,clearance=0){
     const groups=renderer.labelRoutes;
     if(!groups?.length){pins.clear();active=[];return [];}
-    ctx.save();ctx.font='600 12px "Segoe UI",sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+    ctx.save();routeStyle(ctx);
     const cap=Math.min(limit,Math.max(3,Math.min(12,Math.floor(width*height/75000))));
     // Use the same 3D limit for new and pinned labels. Allow a wider view
     // when zoomed out, still respecting each road's own visibility range.
@@ -162,7 +166,14 @@ export function createRouteLabels(renderer){
     function display(item,a){
       const box=place(a.pixel,width,height,item.width,blocked);
       if(!box||!renderer.labelVisible(item.p,a.ground,state))return false;
-      blocked.push(box);draw(ctx,a.pixel,item);
+      blocked.push(box);
+      if(renderer.walkLabels){
+        // Move the cached image with the pin, including its line and dot.
+        const id='route/'+item.route.layer+'/'+item.text;
+        renderer.walkLabels.place(id,item.p,a.ground,Math.ceil(box.right-box.left),48,6,(pen,x,y)=>{
+          routeStyle(pen);draw(pen,{x,y},item);
+        });
+      }else draw(ctx,a.pixel,item);
       shown.push({name:item.route.name,layer:item.route.layer,...item.p});
       return true;
     }

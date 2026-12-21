@@ -1,8 +1,7 @@
 import {geographic} from './near-detail-policy.js';
 import {swissToWgs,wgsToSwiss} from './swiss-coordinates.js';
 
-// Expand footprints by the walker's radius in the worker. Each movement
-// substep at 50 km/h is at most 23.2 cm, below the width of one collision cell.
+// Expand roof footprints slightly so the eye clears walls and thin eaves.
 const size=512,cell=.25,radius=size*cell/2,bodyRadius=.4;
 export function walkRegion(east,north){
   const corners=[];

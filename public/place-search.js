@@ -8,11 +8,31 @@ export function parsePlaces(data) {
     const doc=new DOMParser().parseFromString(String(props.label||''),'text/html');
     const name=doc.body.textContent.trim();
     if(!name)return [];
-    return [{longitude,latitude,name,category:categories[props.origin]||'Place',origin:props.origin}];
+    const place={longitude,latitude,name,category:categories[props.origin]||'Place',origin:props.origin};
+    if(props.origin==='gg25'){
+      place.municipalityId=Number(props.featureId);
+      place.bounds=feature.bbox;
+    }
+    if(props.objectclass==='TLM_SIEDLUNGSNAME')place.settlement=doc.querySelector('b')?.textContent.trim();
+    return [place];
   });
 }
 
-export function configurePlaceSearch(onNavigate) {
+// A municipality's reference point can be on a hillside well outside town.
+// Prefer its map label, then a settlement in the same search response.
+export function searchDestination(place,results,villagesInMunicipality){
+  if(place.origin!=='gg25'||!Array.isArray(place.bounds)||place.bounds.length!==4||!place.bounds.every(Number.isFinite))return place;
+  const [west,south,east,north]=place.bounds;
+  const name=place.name.replace(/\s+\([A-Z]{2}\)$/,'');
+  const withCanton=place.name.replace(/\(([A-Z]{2})\)$/,'$1');
+  const matches=(p,label)=>p.longitude>=west&&p.longitude<=east&&p.latitude>=south&&p.latitude<=north&&
+    (label===name||label===withCanton);
+  const center=villagesInMunicipality(place.municipalityId).find(p=>matches(p,p.name))??
+    results.find(p=>matches(p,p.settlement));
+  return center?{...place,longitude:center.longitude,latitude:center.latitude}:place;
+}
+
+export function configurePlaceSearch(onNavigate,villagesInMunicipality=()=>[]) {
   const root=document.querySelector('.place-search');
   const input=document.getElementById('place-search'),clear=document.getElementById('search-clear');
   const panel=document.getElementById('search-panel'),list=document.getElementById('place-results');
@@ -34,7 +54,7 @@ export function configurePlaceSearch(onNavigate) {
     cancelNavigation();const token=navigation;
     announcement.textContent=`Moving to ${place.name}`;
     try {
-      const moved=await onNavigate(place,()=>token===navigation);
+      const moved=await onNavigate(searchDestination(place,places,villagesInMunicipality),()=>token===navigation);
       if(token===navigation)announcement.textContent=moved?`At ${place.name}`:'Navigation cancelled.';
     } catch(error) {
       if(token===navigation){announcement.textContent=error.message;show(error.message);}

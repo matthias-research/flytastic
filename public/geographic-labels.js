@@ -3,6 +3,16 @@ import { overlaps, labelBox } from './overlay-layout.js';
 import {createRouteLabels} from './route-labels.js';
 import { validatePlaceFlags, validateVillageFlags, resolvePlaceFlag, fetchFlagBytes } from './overlay-flags.js';
 
+function placeStyle(ctx){
+  ctx.font='600 14px "Segoe UI",sans-serif';ctx.textAlign='center';ctx.textBaseline='bottom';
+  ctx.lineJoin='round';ctx.lineWidth=3;ctx.strokeStyle='#172b31';
+}
+function drawPlace(ctx,x,y,text,peak,sheet,flag){
+  ctx.fillStyle=peak?'#fff0bf':'#ffffff';
+  ctx.strokeText(text,x,y);ctx.fillText(text,x,y);
+  if(sheet)ctx.drawImage(sheet,...flag.rect,x-14,y-47,28,28);
+}
+
 // Keep drawing the last completed selection while the next one is prepared.
 // Each yield is a budget checkpoint, except 'waiting' which ends this frame.
 export function createLabelSelection(renderer,groups,enabled,clock=()=>performance.now()){
@@ -145,6 +155,9 @@ export function createGeographicLabels(renderer,setCredit) {
   }
   load('villages','villages.json');load('peaks','peaks.json');
   return {
+    villagesInMunicipality(id){
+      return groups.villages.filter(p=>!id||!flags?.mapping.has(p.id)||flags.mapping.get(p.id)===id);
+    },
     get status(){return {...status,errors:{...loadErrors},enabled:{...enabled},counts:{villages:groups.villages.length,peaks:groups.peaks.length}};},
     frame(state,now,clearance) {
       const width=canvas.clientWidth,height=canvas.clientHeight,dpr=Math.min(devicePixelRatio,2);
@@ -153,16 +166,25 @@ export function createGeographicLabels(renderer,setCredit) {
       const selected=selection.frame(state,now,width,height);
       const blocked=[...document.querySelectorAll('header,aside,.place-search,.flight-controls,footer,#message,#renderer-credits,#overlay-credits,#view-menu,#locate,.telemetry,#house-card')]
         .filter(el=>!el.hidden).map(el=>el.getBoundingClientRect()).filter(r=>r.width&&r.height);
-      ctx.font='600 14px "Segoe UI",sans-serif';ctx.textAlign='center';ctx.textBaseline='bottom';ctx.lineJoin='round';ctx.lineWidth=3;
+      placeStyle(ctx);
+      const walkLabels=renderer.walkLabels;
+      walkLabels?.begin();
       for(const {p,altitude,text} of selected) {
         if(!enabled[p.group])continue;
         const pixel=renderer.projectLabel(p,altitude,state);if(!pixel)continue;
-        const flag=p.group==='villages'&&resolvePlaceFlag(p.id,flags,villageFlags),hasFlag=Boolean(flag&&(flag.sheet==='village'?villageImage:image));
-        const box=labelBox(pixel,ctx.measureText(text).width,hasFlag);
+        const peak=p.group==='peaks',flag=!peak&&resolvePlaceFlag(p.id,flags,villageFlags);
+        const sheet=flag&&(flag.sheet==='village'?villageImage:image);
+        const box=labelBox(pixel,ctx.measureText(text).width,Boolean(sheet));
         if(box.left<0||box.right>width||box.top<0||box.bottom>height||blocked.some(b=>overlaps(box,b)))continue;
-        blocked.push(box);ctx.strokeStyle='#172b31';ctx.fillStyle=p.group==='peaks'?'#fff0bf':'#ffffff';
-        ctx.strokeText(text,pixel.x,pixel.y);ctx.fillText(text,pixel.x,pixel.y);
-        if(hasFlag)ctx.drawImage(flag.sheet==='village'?villageImage:image,...flag.rect,pixel.x-14,pixel.y-47,28,28);
+        // Keep collision priority independent of what the depth test hides.
+        blocked.push(box);
+        if(walkLabels){
+          const w=Math.max(30,Math.ceil(box.right-box.left)),h=sheet?52:26;
+          const id=p.group+'/'+p.id+'/'+(sheet?flag.sheet:'none');
+          walkLabels.place(id,p,altitude,w,h,3,(pen,x,y)=>{
+            placeStyle(pen);drawPlace(pen,x,y,text,peak,sheet,flag);
+          });
+        }else drawPlace(ctx,pixel.x,pixel.y,text,peak,sheet,flag);
         if(++status.shown>=48)break;
       }
       status.routes=drawRoutes(ctx,state,now,width,height,blocked,48-status.shown,clearance);
@@ -170,6 +192,6 @@ export function createGeographicLabels(renderer,setCredit) {
       status.houseNumbers=renderer.layoutHouseNumbers?.(ctx,now,width,height,blocked,48-status.shown);
       status.shown+=status.houseNumbers?.labels.length??0;
     },
-    dispose(){destroyed=true;controller.abort();ctx.clearRect(0,0,canvas.width,canvas.height);},
+    dispose(){destroyed=true;controller.abort();renderer.walkLabels?.dispose();ctx.clearRect(0,0,canvas.width,canvas.height);},
   };
 }

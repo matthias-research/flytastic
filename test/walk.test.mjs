@@ -49,38 +49,53 @@ test('small lateral stick errors do not steer a walker or drift after a turn',()
   const heading=c.state.heading;
   c.x=.02;run(c,.5);assert.equal(c.state.heading,heading);
 });
-test('a wall stops forward motion without lifting or sliding, and turning away frees the walker',()=>{
+test('walk climbs before a thin wall, clears it at full speed and descends smoothly',()=>{
   const {grid,triangle}=createWalkGrid(0,0);
-  triangle([-10,8,500],[10,8,500],[-10,8,516]);
+  triangle([-10,18,500],[10,18,500],[-10,18,516]);
   const c=walker((x,y)=>obstacleAt(grid,x,y));c.y=1;
-  for(let i=0;i<12;i++){c.step(.2);assert.equal(c.state.height,502);}
-  const {east,north}=c.state;
-  assert.ok(north>7.1&&north<=7.6);
-  assert.equal(c.state.velocity,0);assert.ok(c.blocked&&!c.waiting);
-  c.x=1;run(c,1.5);
-  assert.ok(Math.abs(c.state.heading-Math.PI/4)<1e-8);
-  assert.equal(c.state.east,east);assert.equal(c.state.north,north);
-  c.y=0;run(c,4.5);c.x=0;c.y=1;run(c,.5);
-  assert.ok(!c.blocked&&c.state.north<north);
+  let climbing=false,over=false,descending=false;
+  for(let i=0;i<240;i++){
+    const before=c.state.height;c.step(1/60);
+    const {east,north,height,velocity}=c.state;
+    if(i>=10)assert.equal(velocity,1);
+    assert.equal(east,0);assert.ok(Math.abs(height-before)<1);
+    if(north<16&&height>505)climbing=true;
+    if(obstacleAt(grid,east,north)>0){over=true;assert.equal(height,516.25);}
+    if(north>19&&height>505&&height<517)descending=true;
+  }
+  assert.ok(climbing&&over&&descending);
+  assert.ok(c.state.north>50&&c.state.height<502.1);
 });
-test('optional house collisions stop walking until the camera clears a roof',()=>{
+test('walk only raises the terrain target to the roof and ignores houses alongside a street',()=>{
   const {grid,triangle}=createWalkGrid(0,0);
-  triangle([-4,6,512],[4,6,512],[0,18,512]);
-  const c=walker((x,y)=>obstacleAt(grid,x,y));c.cruise=true;
-  run(c,2);
-  assert.ok(c.blocked&&c.state.north>4&&c.state.north<7);
-  assert.equal(c.state.height,502);
-  c.clearance=20;c.step(1/60);
-  assert.ok(c.blocked&&c.state.height<514);
-  run(c,1);assert.ok(!c.blocked&&c.state.north>9&&c.state.height>514);
+  triangle([-4,6,512],[4,6,512],[0,22,512]);
+  const c=walker((x,y)=>obstacleAt(grid,x,y));c.clearance=10;c.y=.5;
+  run(c,8);
+  assert.equal(c.state.height,512.25);
+  assert.equal(c.state.velocity*c.speed,5);
+  const parallel=walker((x,y)=>obstacleAt(grid,x,y));
+  parallel.state.east=5;parallel.cruise=true;run(parallel,2);
+  assert.equal(parallel.state.height,502);
+  assert.ok(parallel.state.north>25);
+});
+test('a roof below the selected height causes no lift on approach or crossing',()=>{
+  for(const clearance of [12.25,12.251,20,100]){
+    const c=walker((x,y)=>y>=18&&y<26?512:0);
+    c.clearance=clearance;c.state.height=500+clearance;c.cruise=true;
+    for(let i=0;i<180;i++){
+      c.step(1/60);
+      assert.equal(c.state.height,500+clearance);
+    }
+    assert.ok(c.state.north>26);
+  }
 });
 test('natural slopes stay walkable and a walker placed on a roof can walk off it',()=>{
   const c=walker((x,y)=>y<3?516:0,(x,y)=>500+y*.5);
-  c.y=1;run(c,.2);assert.equal(c.state.height,518);
-  run(c,4);assert.ok(!c.blocked&&c.state.north>20);
+  c.y=1;run(c,.2);assert.equal(c.state.height,516.25);
+  run(c,4);assert.ok(c.state.north>20);
   assert.ok(Math.abs(c.state.height-(502+c.state.north*.5))<.1);
 });
-test('missing ground or obstacle coverage pauses motion at the last verified point',()=>{
+test('missing ground or roof coverage pauses motion at the last verified point',()=>{
   for(const missingGround of [true,false]){
     let ready=false;
     const available=(_,y)=>ready||y<2;

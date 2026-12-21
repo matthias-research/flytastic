@@ -22,10 +22,51 @@ function loadCesium() {
   return cesiumReady;
 }
 
+// Depth-test each complete label at its world anchor. Only participate
+// in visual passes so the labels cannot intercept house picking.
+function createWalkLabels(C,scene){
+  class WalkLabelCollection extends C.BillboardCollection {
+    update(frameState){
+      if(frameState.passes.render)super.update(frameState);
+    }
+  }
+  const sprites=new Map();
+  let collection;
+  function dispose(){
+    if(collection)scene.primitives.remove(collection);
+    collection=undefined;sprites.clear();
+  }
+  return {
+    begin(){
+      // Cesium retains atlas entries for the life of the collection.
+      if(sprites.size>128)dispose();
+      for(const sprite of sprites.values())sprite.show=false;
+    },
+    place(id,p,altitude,width,height,bottom,paint){
+      const dpr=Math.min(devicePixelRatio,2),key=id+'/'+dpr;
+      let sprite=sprites.get(key);
+      const position=C.Cartesian3.fromDegrees(p.longitude,p.latitude,altitude*1000);
+      if(!sprite){
+        const image=document.createElement('canvas');
+        image.width=Math.ceil(width*dpr);image.height=Math.ceil(height*dpr);
+        const ctx=image.getContext('2d');ctx.scale(image.width/width,image.height/height);
+        paint(ctx,width/2,height-bottom);
+        collection??=scene.primitives.add(new WalkLabelCollection({scene}));
+        sprite=collection.add({position,image,width,height,disableDepthTestDistance:0,
+          horizontalOrigin:C.HorizontalOrigin.CENTER,verticalOrigin:C.VerticalOrigin.BOTTOM,
+          pixelOffset:new C.Cartesian2(0,bottom)});
+        sprites.set(key,sprite);
+      }
+      sprite.position=position;sprite.show=true;
+    },
+    dispose,
+  };
+}
+
 export function createRenderer({canvas,host,credits}) {
   let C,viewer,loading=0,lastGlCheck=0,glError=0,renderError='',providerErrors=0;
   let groundSampler,surfaceProvider,base,flattened;
-  let snowMaterial,osm,houseNumbers,labelVisibility;
+  let snowMaterial,osm,houseNumbers,labelVisibility,walkLabels;
   let detail,viewDetail,viewShown=false,flightControlled=false,detailEnabled=false,detailGeneration=0,detailError='',disposed=false;
   let detailSurface=false,detailTerrain;
   let flightRadius=800;
@@ -119,6 +160,7 @@ export function createRenderer({canvas,host,credits}) {
     },
     setOsm(...options){osm.set(...options);},
     get labelRoutes(){return osm.labelRoutes;},
+    get walkLabels(){return walkLabels;},
     setHouseNumbers(enabled){
       if(enabled)houseNumbers??=createHouseNumbers(C,viewer);
       else{houseNumbers?.dispose();houseNumbers=undefined;}
@@ -218,6 +260,8 @@ export function createRenderer({canvas,host,credits}) {
         if(showView!==viewShown){viewShown=showView;detail.setVisible(!showView);viewDetail?.setVisible(showView);}
       }catch(e){detailError=e.message;detail.dispose();detail=undefined;viewDetail?.dispose();viewDetail=undefined;viewShown=false;detailTerrain?.dispose();detailTerrain=undefined;}
       const osmStatus=osm.frame();
+      if(state.walking&&detailEnabled)walkLabels??=createWalkLabels(C,viewer.scene);
+      else if(walkLabels){walkLabels.dispose();walkLabels=undefined;}
       viewer.render();
       const gl=viewer.canvas.getContext('webgl2');
       // getError can wait for all pending GPU uploads. Poll again after flight.
@@ -232,6 +276,6 @@ export function createRenderer({canvas,host,credits}) {
         camera:Object.fromEntries(['position','direction','up'].map(key=>{const p=viewer.camera[`${key}WC`];return [key,[p.x,p.y,p.z]];})),
         version:C.VERSION,terrain:groundOnly()?'swissALTI3D ground':'swissSURFACE3D roofs and canopies',imagery:'SWISSIMAGE',fovDegrees:60,nearDetail:(!flightControlled||!detailSurface)&&viewDetail?viewDetail.status:detail?.status};
     },
-    dispose(){disposed=true;detailGeneration++;labelVisibility?.dispose();houseNumbers?.dispose();osm?.dispose();detail?.dispose();viewDetail?.dispose();detailTerrain?.dispose();groundSampler?.dispose();surfaceProvider?.dispose();viewer?.destroy();canvas.hidden=false;host.hidden=true;},
+    dispose(){disposed=true;detailGeneration++;walkLabels?.dispose();labelVisibility?.dispose();houseNumbers?.dispose();osm?.dispose();detail?.dispose();viewDetail?.dispose();detailTerrain?.dispose();groundSampler?.dispose();surfaceProvider?.dispose();viewer?.destroy();canvas.hidden=false;host.hidden=true;},
   };
 }

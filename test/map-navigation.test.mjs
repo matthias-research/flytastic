@@ -80,6 +80,35 @@ test('a nearly horizontal or sky-facing start has bounded travel and the next dr
   assert.ok(Math.abs(drag()/low-2)<1e-5);
 });
 
+test('walking handoff keeps drags, zoom and orbit local even when the cursor picks a distant hill',()=>{
+  const {state,camera}=fixture(),point={x:600,y:400};
+  state.pitch=0;
+  camera.isWalkMode=()=>true;
+  camera.pick=()=>[632,1.1,-178];
+  for(const clearance of [.002,.005,.02]){
+    const start=[632,1+clearance,-173];
+    state.eye=start;
+    const anchor=camera.anchor(point);
+    assert.ok(Math.hypot(anchor[0]-start[0],anchor[2]-start[2])<=4*clearance+1e-10);
+    const travel=()=>Math.hypot(...state.eye.map((x,i)=>x-start[i]));
+    camera.startFixedPan(point,anchor)(point,{x:601,y:401});
+    assert.equal(state.eye[1],start[1]);
+    assert.ok(travel()>0&&travel()<.01*clearance);
+    state.eye=start;
+    camera.orbit(1,0,anchor);
+    assert.ok(travel()<.03*clearance);
+    state.eye=start;
+    camera.zoom(.9,anchor);
+    assert.ok(travel()<.5*clearance&&state.eye[1]>=1.002);
+  }
+  const nearby=[632,1,-173.01];
+  camera.pick=()=>nearby;
+  assert.deepEqual(camera.anchor(point),nearby);
+  camera.isWalkMode=()=>false;
+  camera.constrain();
+  assert.equal(state.eye[1],1.035);
+});
+
 test('only opted-in plain mouse drags lock the scale, with a new lock after cancellation',()=>{
   const {state,camera}=fixture();
   const element=Object.assign(new EventTarget(),{

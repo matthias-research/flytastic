@@ -48,6 +48,27 @@ function scene(ways,layer='primary'){
   return {renderer,frame};
 }
 
+test('walk depth testing follows street and tunnel pins without changing layout priority',()=>{
+  for(const layer of ['primary','tunnels']){
+    const {renderer,frame}=scene([way([7.80,46.68,7.94,46.68])],layer);
+    const originalBoxes=[],original=frame(0,originalBoxes);
+    const calls=[];
+    renderer.walkLabels={place:(id,p,height)=>calls.push({id,p,height})};
+    const boxes=[];
+    assert.deepEqual(frame(200,boxes),original);
+    assert.deepEqual(boxes,originalBoxes);
+    assert.equal(calls[0].p.longitude,original[0].longitude);
+    assert.equal(calls[0].height,.6);
+    assert.deepEqual(frame(400,originalBoxes),[]);
+    assert.equal(calls.length,1);
+    renderer.focus+=.009;
+    const moved=frame(500)[0];
+    assert.notEqual(moved.longitude,original[0].longitude);
+    assert.equal(calls[1].id,calls[0].id);
+    assert.equal(calls[1].p.longitude,moved.longitude);
+  }
+});
+
 test('a long road holds its anchor through pans and obstructions, then jumps in one frame',()=>{
   const {renderer,frame}=scene([way([7.80,46.68,7.94,46.68])]);
   const start=frame(0)[0];

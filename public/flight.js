@@ -8,6 +8,7 @@ const signedAngle=angle=>Math.atan2(Math.sin(angle),Math.cos(angle));
 export const maximumFlightSpeed=clearance=>1000+clamp((clearance-100)/900,0,1)*4000;
 export const MIN_PITCH=radians(-60),MAX_PITCH=radians(60);
 export const maximumWalkSpeed=50;
+const roofMargin=.25; // metres, just beyond the Walk camera's 15 cm near plane
 // Reserve the lower half of the stick for normal walking up to 5 km/h.
 export const walkThrottle=y=>y<=.5?y*.2:.1+1.8*(y-.5);
 export const walkHeight=t=>t<=.5?2+16*t:10+180*(t-.5);
@@ -23,43 +24,39 @@ export class FlightController {
     this.x=0;this.y=0;this.speedLimit=5000;this.viewPitch=this.state.pitch;
     // Automatic pitch state, retained for reference:
     // this.viewPitch=radians(-20);this.pitchHistorySeconds=0;
-    this.boundaryReached=false;this.walking=false;this.waiting=false;this.blocked=false;
+    this.boundaryReached=false;this.walking=false;this.waiting=false;
   }
   get speed(){return this.walking?maximumWalkSpeed:Math.min(this.speedLimit,maximumFlightSpeed(this.state.height-(this.lastGround??this.state.height)));}
-  setWalk(enabled,height,sampleObstacle){
-    this.walking=enabled;this.sampleObstacle=sampleObstacle;
+  setWalk(enabled,height,sampleRoof){
+    this.walking=enabled;this.sampleRoof=sampleRoof;
     this.clearance=enabled?clamp(height,2,100):clamp(height,100,2000);
-    this.cruise=false;this.waiting=false;this.blocked=false;this.state.velocity=this.state.turn=this.x=this.y=0;
+    this.cruise=false;this.waiting=false;this.state.velocity=this.state.turn=this.x=this.y=0;
     this.state.roll=0;this.returning=!enabled;
   }
   walkStep(dt,east,north){
-    const s=this.state,h=this.clearance;
-    let ground=this.sampleGround(east,north),top=this.sampleObstacle(east,north);
-    // Probe beyond the longest step (23.2 cm) to avoid creeping along walls.
-    const contact=this.blocked&&s.velocity>0
-      ? Math.max(top,this.sampleObstacle(s.east+.35*Math.sin(s.heading),s.north+.35*Math.cos(s.heading)))
-      : top;
-    this.waiting=!Number.isFinite(ground)||!Number.isFinite(contact);
-    this.blocked=false;
-    if(s.velocity>0&&!this.waiting&&contact>ground){
-      // A high target alone cannot clear a wall while the camera is rising.
-      // If Walk started on a roof, allow crossing it and walking off the edge.
-      const here=this.sampleObstacle(s.east,s.north);
-      this.waiting=!Number.isFinite(here);
-      this.blocked=contact>here&&contact+2>Math.min(ground+h,s.height)+.01;
+    const s=this.state,ground=this.sampleGround(east,north);
+    const roof=this.sampleRoof?this.sampleRoof(east,north):0;
+    this.waiting=!Number.isFinite(ground)||!Number.isFinite(roof);
+    if(this.waiting){s.velocity=0;return;}
+    s.east=east;s.north=north;this.lastGround=ground;
+    // The slider always measures from bare ground. Roofs only raise the floor.
+    const floor=Math.max(ground+2,roof+roofMargin);
+    const base=Math.max(ground+this.clearance,floor);
+    let target=base;
+    if(this.sampleRoof&&s.velocity>0){
+      // Ramp up along the direction of travel only. Checking the local roof
+      // grid avoids extra terrain queries and leaves parallel streets open.
+      const reach=Math.max(2,s.velocity*this.speed/3.6*1.1);
+      const dx=Math.sin(s.heading),dy=Math.cos(s.heading);
+      for(let d=.2;d<reach;d+=.2){
+        const ahead=this.sampleRoof(east+dx*d,north+dy*d)+roofMargin;
+        if(!(ahead>target))continue;
+        const t=Math.min(1,(1-d/reach)/.7);
+        target=Math.max(target,base+(ahead-base)*t*t*(3-2*t));
+      }
     }
-    if(this.waiting||this.blocked){
-      s.velocity=0;
-      ground=this.sampleGround(s.east,s.north);
-      top=this.sampleObstacle(s.east,s.north);
-      if(!Number.isFinite(ground)||!Number.isFinite(top))return;
-    }else{
-      s.east=east;s.north=north;
-    }
-    this.lastGround=ground;
-    const floor=Math.max(ground,top)+2,target=Math.max(ground+h,floor);
-    const tau=s.height>target ? .48 : .16;
-    s.height=Math.max(floor,ease(s.height,target,dt,tau));
+    // The hard minimum also covers starts on roofs and abrupt turns.
+    s.height=Math.max(floor,ease(s.height,target,dt,s.height>target ? .48 : .12));
   }
   followTerrain(dt) {
     const s=this.state, sample=(east,north)=>this.sampleGround(s.east+east,s.north+north);
