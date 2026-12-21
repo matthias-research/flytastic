@@ -120,7 +120,7 @@ export function createHouseNumbers(C,viewer){
         const {feature,point,egid,number,key}=item;
         if(used.has(key)||!parts.has(item.part)||!inGroundCell(C,point,clips))continue;
         const delta=C.Cartesian3.subtract(point,viewer.camera.positionWC,new C.Cartesian3());
-        if(C.Cartesian3.magnitude(delta)>radius||C.Cartesian3.dot(delta,viewer.camera.directionWC)<=30)continue;
+        if(C.Cartesian3.magnitude(delta)>radius||C.Cartesian3.dot(delta,viewer.camera.directionWC)<=viewer.camera.frustum.near)continue;
         const pixel=C.SceneTransforms.worldToWindowCoordinates(scene,point);
         if(!pixel)continue;
         const {x,y}=pixel,half=ctx.measureText(number).width/2+8;

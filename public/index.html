@@ -90,7 +90,14 @@
   </aside>
   <section id="house-card" hidden aria-label="Ausgewähltes Haus"><button id="house-dismiss" aria-label="Auswahl schliessen">×</button><strong>Ausgewähltes Haus</strong><p id="house-identity"></p><p id="house-geometry" role="status"></p><button id="house-texture" class="primary">Texturieren</button><div class="house-photo-actions"><button id="house-photo-add">Foto hinzufügen</button><button id="house-photo-capture">Foto aufnehmen</button><button id="house-photos">Fotos</button></div></section>
   <section class="telemetry" aria-label="Fluginformation"><span><strong id="mobile-height">—</strong><small>m ü. M.</small></span><span><strong id="mobile-speed">0</strong><small>km/h</small></span></section>
-  <section class="flight-controls" aria-label="Flight controls">
+  <section class="flight-controls" aria-label="Movement controls">
+    <div class="movement-mode">
+      <label><input id="walk-mode" type="checkbox" disabled> Walk</label>
+      <span id="movement-height" title="Target height above ground"></span>
+    </div>
+    <div id="walk-collision-settings" class="movement-mode" hidden>
+      <label><input id="collide-houses" type="checkbox" autocomplete="off"> Collide with houses</label>
+    </div>
     <div class="flight-panel-heading"><span>FLIGHT CONTROL</span><span id="flight-pitch-value">−2° pitch</span><span id="flight-speed">0 km/h</span></div>
     <div class="flight-joysticks">
       <div id="flight-pitch-pad" tabindex="0" role="slider" aria-label="Camera pitch" aria-orientation="vertical" aria-valuemin="-60" aria-valuemax="60" aria-valuenow="-2" aria-disabled="true">

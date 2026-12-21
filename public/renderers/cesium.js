@@ -8,6 +8,7 @@ import {configureAmbientOcclusion} from '../ambient-occlusion.js';
 import {flightDetailRadius} from '../near-detail-policy.js';
 import {createOsmOverlay} from './osm.js';
 import {createHouseNumbers} from '../house-numbers.js';
+import {createLabelVisibility} from './label-visibility.js';
 
 let cesiumReady;
 function loadCesium() {
@@ -24,14 +25,17 @@ function loadCesium() {
 export function createRenderer({canvas,host,credits}) {
   let C,viewer,loading=0,lastGlCheck=0,glError=0,renderError='',providerErrors=0;
   let groundSampler,surfaceProvider,base,flattened;
-  let snowMaterial,osm,houseNumbers;
+  let snowMaterial,osm,houseNumbers,labelVisibility;
   let detail,viewDetail,viewShown=false,flightControlled=false,detailEnabled=false,detailGeneration=0,detailError='',disposed=false;
   let detailSurface=false,detailTerrain;
   let flightRadius=800;
   let houseAppearance={lights:1,ambient:1,walls:'#a6a194'};
   let occlusion,materialDetail=true;
+  let walking=false;
+  // Walk uses bare ground so baked tree canopies and roofs cannot lift the camera.
+  const groundOnly=()=>walking||(detailEnabled?(!detailSurface||!flightControlled):flattened);
   function applyTerrain() {
-    const flat=detailEnabled?(!detailSurface||!flightControlled):flattened;
+    const flat=groundOnly();
     detailTerrain?.setViewMode(!flightControlled);
     // The flight terrain captures this provider while map mode still uses flat ground.
     if((!flat||(detailEnabled&&detailSurface))&&!surfaceProvider)surfaceProvider=withTerrainNormals(C,createSurfaceProvider(C,base));
@@ -110,6 +114,7 @@ export function createRenderer({canvas,host,credits}) {
       viewer.terrainProvider=surfaceProvider??base;
       viewer.terrainProvider.errorEvent.addEventListener(error=>report('Terrain',error));
       groundSampler=createFlightTerrain(C,viewer,base);
+      labelVisibility=createLabelVisibility(C,viewer);
       osm=createOsmOverlay(C,viewer);
     },
     setOsm(...options){osm.set(...options);},
@@ -148,7 +153,10 @@ export function createRenderer({canvas,host,credits}) {
         }
       }).catch(e=>{if(generation===detailGeneration)detailError=e.message;});
     },
-    setFlightControlled(value){if(flightControlled===Boolean(value))return;flightControlled=Boolean(value);applyTerrain();},
+    setFlightControlled(value,walk=false){
+      if(flightControlled===Boolean(value)&&walking===walk)return;
+      flightControlled=Boolean(value);walking=walk;applyTerrain();
+    },
     setFlightRadius(value){flightRadius=flightDetailRadius(value);detail?.setRadius(flightRadius);viewDetail?.setRadius(flightControlled?flightRadius:0);},
     setHouseAppearance(settings) {houseAppearance={...houseAppearance,...settings};detail?.setHouseAppearance(houseAppearance);viewDetail?.setHouseAppearance(houseAppearance);},
     setMaterialDetail(enabled){materialDetail=Boolean(enabled);detail?.setMaterialDetail(materialDetail);viewDetail?.setMaterialDetail(materialDetail);},
@@ -169,10 +177,11 @@ export function createRenderer({canvas,host,credits}) {
     prepare:(east,north)=>groundSampler.prepare(east,north),
     ground:(east,north)=>groundSampler.ground(east,north),
     labelGround:p=>viewer.scene.globe.getHeight(C.Cartographic.fromDegrees(p.longitude,p.latitude))/1000,
+    labelAltitudes:places=>labelVisibility.check(places),
     projectLabel(p,height) {
       const position=C.Cartesian3.fromDegrees(p.longitude,p.latitude,height*1000);
       const delta=C.Cartesian3.subtract(position,viewer.camera.positionWC,new C.Cartesian3());
-      if(C.Cartesian3.dot(delta,viewer.camera.directionWC)<=30)return;
+      if(C.Cartesian3.dot(delta,viewer.camera.directionWC)<=viewer.camera.frustum.near)return;
       return C.SceneTransforms.worldToWindowCoordinates(viewer.scene,position);
     },
     labelVisible(p,height) {
@@ -199,11 +208,11 @@ export function createRenderer({canvas,host,credits}) {
       viewer.camera.setView({destination:C.Cartesian3.fromDegrees(lon,lat,height*1000),orientation:{heading,pitch:state.pitch,roll:state.roll}});
       const aspect=viewer.canvas.clientWidth/Math.max(1,viewer.canvas.clientHeight);
       viewer.camera.frustum.fov=aspect>1?2*Math.atan(Math.tan(Math.PI/6)*aspect):Math.PI/3;
-      viewer.camera.frustum.near=30;viewer.camera.frustum.far=100000;
+      viewer.camera.frustum.near=state.near??30;viewer.camera.frustum.far=100000;
       groundSampler.update(now);
       if(detail)try{
         detailTerrain?.frame(now);if(detailSurface)detail.frame(now);
-        viewDetail?.setRadius(flightControlled?flightRadius:0);
+        viewDetail?.setRadius(flightControlled||state.walking?flightRadius:0);
         viewDetail?.setEnabled(!flightControlled||!detailSurface);viewDetail?.frame(now);
         const showView=(!flightControlled||!detailSurface)&&Boolean(viewDetail?.ready);
         if(showView!==viewShown){viewShown=showView;detail.setVisible(!showView);viewDetail?.setVisible(showView);}
@@ -211,17 +220,18 @@ export function createRenderer({canvas,host,credits}) {
       const osmStatus=osm.frame();
       viewer.render();
       const gl=viewer.canvas.getContext('webgl2');
-      if(gl&&now-lastGlCheck>1000){glError=gl.getError();lastGlCheck=now;}
+      // getError can wait for all pending GPU uploads. Poll again after flight.
+      if(gl&&!flightControlled&&now-lastGlCheck>1000){glError=gl.getError();lastGlCheck=now;}
       return {renderer:'cesium',osm:osmStatus,tiles:undefined,triangles:undefined,loading,error:renderError||[...errors.values()].join('; '),glError,
-        description:`Cesium · ${(detailEnabled?(!detailSurface||!flightControlled):flattened)?'ground only':'roofs and canopies'}${detailEnabled?flightControlled?' · near detail':' · view-based scenery':''} · ${loading?'loading':'ready'}`,providerErrors,surface:surfaceProvider?{...surfaceProvider.stats}:undefined,
-        nearDetail:((!flightControlled||!detailSurface)&&viewDetail?viewDetail.status:detail?.status)??{enabled:detailEnabled,active:false,error:detailError},ambientOcclusion:occlusion?.status,materialDetail,effectiveFlattened:detailEnabled?(!detailSurface||!flightControlled):flattened,detailSurface};
+        description:`Cesium · ${groundOnly()?'ground only':'roofs and canopies'}${detailEnabled?flightControlled?' · near detail':' · view-based scenery':''} · ${loading?'loading':'ready'}`,providerErrors,surface:surfaceProvider?{...surfaceProvider.stats}:undefined,
+        nearDetail:((!flightControlled||!detailSurface)&&viewDetail?viewDetail.status:detail?.status)??{enabled:detailEnabled,active:false,error:detailError},ambientOcclusion:occlusion?.status,materialDetail,effectiveFlattened:groundOnly(),detailSurface};
     },
     diagnostics() {
       const gl=viewer.canvas.getContext('webgl2'),ext=gl?.getExtension('WEBGL_debug_renderer_info');
       return {gpu:ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):gl?.getParameter(gl.RENDERER),width:viewer.canvas.width,height:viewer.canvas.height,
         camera:Object.fromEntries(['position','direction','up'].map(key=>{const p=viewer.camera[`${key}WC`];return [key,[p.x,p.y,p.z]];})),
-        version:C.VERSION,terrain:(detailEnabled?(!detailSurface||!flightControlled):flattened)?'swissALTI3D ground':'swissSURFACE3D roofs and canopies',imagery:'SWISSIMAGE',fovDegrees:60,nearDetail:(!flightControlled||!detailSurface)&&viewDetail?viewDetail.status:detail?.status};
+        version:C.VERSION,terrain:groundOnly()?'swissALTI3D ground':'swissSURFACE3D roofs and canopies',imagery:'SWISSIMAGE',fovDegrees:60,nearDetail:(!flightControlled||!detailSurface)&&viewDetail?viewDetail.status:detail?.status};
     },
-    dispose(){disposed=true;detailGeneration++;houseNumbers?.dispose();osm?.dispose();detail?.dispose();viewDetail?.dispose();detailTerrain?.dispose();groundSampler?.dispose();surfaceProvider?.dispose();viewer?.destroy();canvas.hidden=false;host.hidden=true;},
+    dispose(){disposed=true;detailGeneration++;labelVisibility?.dispose();houseNumbers?.dispose();osm?.dispose();detail?.dispose();viewDetail?.dispose();detailTerrain?.dispose();groundSampler?.dispose();surfaceProvider?.dispose();viewer?.destroy();canvas.hidden=false;host.hidden=true;},
   };
 }

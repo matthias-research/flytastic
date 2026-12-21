@@ -104,3 +104,9 @@ aside{top:calc(max(16px,env(safe-area-inset-top)) + 112px);left:max(16px,env(saf
 #house-geometry{font-size:12px;color:#b2aebc}
 
 .house-photo-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.house-photo-actions button{min-height:44px}
+.movement-mode{display:flex;align-items:center;justify-content:space-between;margin:-6px 0 5px;font-size:13px;font-variant-numeric:tabular-nums;color:#cdc6d9}
+.movement-mode label{display:flex;align-items:center;gap:8px;cursor:pointer;min-height:32px;margin:0;letter-spacing:0;font:600 14px system-ui;color:#f3eff9}
+.movement-mode[hidden]{display:none}
+.movement-mode input{width:17px;height:17px;margin:0;accent-color:#c6a8fb;cursor:pointer}
+@media(pointer:coarse){.movement-mode label{min-height:40px}}
+@media(max-width:600px) and (min-height:481px){#house-card,#message{bottom:224px}body:has(#walk-collision-settings:not([hidden])) :is(#house-card,#message){bottom:266px}}

@@ -24,6 +24,8 @@ files.set('/snow.js','snow.js');
 files.set('/terrain-normals.js','terrain-normals.js');
 for(const name of ['near-detail.js','near-detail-shaders.js','near-detail-policy.js','near-detail-models.js','near-detail-worker.js','tree-photo-colors.js'])files.set(`/${name}`,name);
 files.set('/tile-detail-terrain.js','tile-detail-terrain.js');
+files.set('/walk-surface.js','walk-surface.js');
+for(const name of ['renderers/label-visibility.js','label-worker.js','label-terrain.js'])files.set('/'+name,name);
 files.set('/view-detail.js','view-detail.js');
 files.set('/tree-finish.js','tree-finish.js');
 files.set('/house-numbers.js','house-numbers.js');

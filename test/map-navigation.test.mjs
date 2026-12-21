@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MapCamera } from '../public/map-navigation.js';
+import { MapCamera, configureMapNavigation } from '../public/map-navigation.js';
 import { view } from '../public/math.js';
 
 function fixture(roll=0) {
@@ -36,6 +36,75 @@ test('orbit preserves the terrain pivot and range without changing the view on a
   camera.orbit(50,-20,anchor);close(project(state,anchor),point);
   assert.ok(Math.abs(Math.hypot(...anchor.map((v,i)=>v-state.eye[i]))-range)<1.e-10);
   assert.notEqual(state.yaw,before.yaw);assert.notEqual(state.pitch,before.pitch);
+});
+
+test('fixed pan keeps both pixel scales across the horizon, terrain changes and a reversal',()=>{
+  const {state,camera}=fixture(.15);
+  state.pitch=-.08;
+  const start=[...state.eye],origin={x:600,y:650};
+  const move=camera.startFixedPan(origin,camera.anchor(origin));
+  let from=origin,first;
+  for(let i=1;i<=6;i++){
+    if(i===3)camera.ground=()=>3.2;
+    const before=state.eye,to={x:600+i*15,y:650-i*90};
+    move(from,to);
+    const delta=[state.eye[0]-before[0],state.eye[2]-before[2]];
+    first??=delta;
+    assert.ok(Math.hypot(...first)>.01);
+    assert.ok(Math.hypot(delta[0]-first[0],delta[1]-first[1])<1e-10);
+    from=to;
+  }
+  move(from,origin);
+  assert.ok(Math.hypot(state.eye[0]-start[0],state.eye[2]-start[2])<1e-10);
+  assert.ok(state.eye[1]>=3.235,'Terrain clearance remains enforced');
+});
+
+test('a nearly horizontal or sky-facing start has bounded travel and the next drag gets a fresh scale',()=>{
+  const {camera,state}=fixture();
+  const point={x:600,y:400};
+  for(const pitch of [-.02,0,.25]){
+    state.pitch=pitch;
+    const start=[...state.eye],move=camera.startFixedPan(point,camera.anchor(point));
+    assert.deepEqual(state.eye,start);
+    move(point,{x:600,y:390});
+    const distance=Math.hypot(state.eye[0]-start[0],state.eye[2]-start[2]);
+    assert.ok(distance>0&&distance<=10*4*2*2*Math.tan(Math.PI/6)/800+1e-10);
+  }
+  state.pitch=-Math.PI/2;
+  const drag=()=>{
+    const start=state.eye;
+    camera.startFixedPan(point,camera.anchor(point))(point,{x:650,y:400});
+    return Math.hypot(state.eye[0]-start[0],state.eye[2]-start[2]);
+  };
+  const low=drag();state.eye[1]=5;
+  assert.ok(Math.abs(drag()/low-2)<1e-5);
+});
+
+test('only opted-in plain mouse drags lock the scale, with a new lock after cancellation',()=>{
+  const {state,camera}=fixture();
+  const element=Object.assign(new EventTarget(),{
+    clientWidth:1200,clientHeight:800,focus(){},getBoundingClientRect:()=>({left:0,top:0}),
+    setPointerCapture(){},hasPointerCapture:()=>false,
+  });
+  const controls=configureMapNavigation({element,state,ground:camera.ground,bounds:camera.bounds,
+    activate:()=>true,enabled:()=>true,onChange(){},lockMousePan:true});
+  function send(type,y,pointerType='mouse'){
+    element.dispatchEvent(Object.assign(new Event(type),{clientX:600,clientY:y,pointerId:1,pointerType,button:0}));
+  }
+  function drag(pointerType){
+    let previous=state.eye;
+    send('pointerdown',600,pointerType);
+    return [500,400].map(y=>{
+      send('pointermove',y,pointerType);
+      const d=Math.hypot(state.eye[0]-previous[0],state.eye[2]-previous[2]);
+      previous=state.eye;return d;
+    });
+  }
+  const [a,b]=drag('mouse');assert.ok(a>0&&Math.abs(a-b)<1e-10);
+  controls.cancel();state.eye[1]=5;
+  const [c,d]=drag('mouse');assert.ok(c>a&&Math.abs(c-d)<1e-10);
+  send('pointerup',400);
+  const [e,f]=drag('touch');assert.ok(f>e);
 });
 
 test('zoom limits, missing terrain and sky gestures remain finite and inside the map',()=>{

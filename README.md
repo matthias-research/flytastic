@@ -353,8 +353,11 @@ and licences are retained in `public/overlays/`; the viewer links OSM attributio
 and individual flag credits. Missing images leave text labels available.
 
 At most 48 labels share the screen, including depth-tested house numbers.
-For settlements and peaks, candidate selection and terrain visibility checks
-run four times per second. Screen projection follows every frame.
+For settlements and peaks, candidate selection starts up to four times per
+second and yields at a 1 ms budget per frame. The previous selection stays
+visible and follows the camera while the next one is prepared. A worker
+tests sight lines against a copy of the visible Cesium terrain, reusing
+unchanged meshes. If the worker is unavailable, checks run incrementally.
 Labels avoid each other and controls, use bounded terrain occlusion
 checks, and read only local/loaded terrain without requesting additional tiles.
 Unknown terrain heights hide labels until scenery becomes available. These
@@ -413,6 +416,16 @@ in `public/overlays/peaks.json`, then run
 coverage before replacing the public snapshot; it never runs on viewer startup.
 Use `node scripts/check-labels.mjs` for browser checks and `.local` screenshots.
 
+Run `npm run test:flight` on an idle machine with hardware-accelerated Chrome
+and internet access. It measures the default 20-second flight south from
+Interlaken and 60 seconds over Zürich at 180 km/h, including cruise startup
+after five seconds of loading. Each route must show labels and cover ground.
+The benchmark flags a 99th percentile above 33.34 ms, more than one frame
+over 50 ms per ten seconds on average, or any frame over 100 ms.
+When upgrading Cesium, verify both the visible-mesh adapter and the gradual
+expansion of external Swiss scenery hierarchies with `npm run test:view-streaming`
+and the flight benchmark.
+
 Use **Where in Switzerland?** to search for towns, summits and street addresses
 through geo.admin.ch, using the search interface from Swiss Explorer. Select a
 result with the mouse or arrow keys and Enter. Flight pauses and the camera
@@ -437,6 +450,9 @@ check this hook when upgrading Cesium. No extra imagery samples are needed.
 
 Drag the landscape to pan, scroll to zoom toward/away from the cursor, and use
 right drag, middle drag or Ctrl + left drag to orbit and tilt around the terrain.
+In Cesium, each plain left-button drag keeps a fixed map distance per mouse
+pixel until release. A speed cap prevents sudden jumps near the horizon.
+On long drags, the point you grabbed may move away from the cursor.
 On touch screens, drag to pan or pinch to zoom. A landscape click, drag or wheel
 gesture stops flight and controls the map immediately, without a separate pause
 or activation click. Map gestures work in both renderers and save the camera in
@@ -452,6 +468,36 @@ right vertical control sets height above the terrain. Pitch stays where you set
 it while terrain-following adjusts altitude. The automatic pitch calculation is
 commented out in `public/flight.js` for reference. Choose a
 departure or Reset view to return. Flight pauses when the window loses focus.
+
+### Walk
+
+Check **Walk** above the joysticks to stop, level the view and descend at the
+current position. The camera keeps its heading. Uncheck it to stop and climb
+back to the previous flight clearance. Dragging or zooming the map still pauses
+movement. The next joystick or keyboard movement uses the selected mode.
+
+| Control | Walk |
+| --- | --- |
+| Left slider | Look up or down by up to 60° |
+| Middle stick, forward | 5 km/h at halfway, 50 km/h at full travel |
+| Middle stick, sideways | Turn up to 30°/s at any speed, without banking |
+| Right slider | 2 m at the bottom, 10 m halfway, 100 m at the top |
+
+Use A/D to turn, W to advance, S to brake, Q/E to lower or raise the target,
+Space to toggle cruise and Escape to pause. The height beside **Walk** is the
+target above ground. The middle stick ignores the first 20% of sideways travel
+on either side of centre. Steering increases proportionally beyond that point.
+
+Walk follows the ground and passes through trees and buildings by default.
+With Swiss 3D scenery enabled, check **Collide with houses** below **Walk**
+to stop before walls. Turn toward an open path, raise the camera at least 2 m
+above the roof, or uncheck the box to pass through. Trees remain passable.
+
+Only when house collisions are enabled, a worker reads nearby swisstopo building
+geometry into a local 128 m square grid at 0.25 m resolution. The grid allows
+a 40 cm radius around the walker. Conservative roof bounds can stop you a
+little early at edges. Movement waits if collision coverage is unavailable.
+Run `npm run test:walk` for Chrome checks in Interlaken.
 
 ## Implementation
 

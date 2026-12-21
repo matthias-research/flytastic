@@ -66,7 +66,7 @@ function nodeMatrix(node) {
 }
 
 // Decode the source bytes in the worker. No GPU readback or ModelReader bridge.
-export async function buildingSamples(buffer,frame,draco,upAxis='Y',extract) {
+export async function buildingSamples(buffer,frame,draco,upAxis='Y',extract,onTriangle) {
   const results=[],geometry=[];
   const parts=tileParts(buffer);
   const members=extract?sourceMembers(resolveBuildingSource(buffer,{tile:{},...extract})):[];
@@ -91,7 +91,7 @@ export async function buildingSamples(buffer,frame,draco,upAxis='Y',extract) {
     }
     async function primitive(p,matrix) {
       const color=gltf.materials?.[p.material]?.pbrMetallicRoughness?.baseColorFactor;
-      if(!extract&&(!color||color[0]<=color[1]*1.5))return; // Same source roof classification as SwissExplorer.
+      if(!extract&&!onTriangle&&(!color||color[0]<=color[1]*1.5))return; // Same source roof classification as SwissExplorer.
       let positions,ids,indices;
       const ext=p.extensions?.KHR_draco_mesh_compression;
       if(ext) {
@@ -108,6 +108,12 @@ export async function buildingSamples(buffer,frame,draco,upAxis='Y',extract) {
           const face=new D.DracoInt32Array();try{for(let i=0;i<mesh.num_faces();i++){d.GetFaceFromMesh(mesh,i,face);indices.push(face.GetValue(0),face.GetValue(1),face.GetValue(2));}}finally{D.destroy(face);}
         } finally {D.destroy(db);D.destroy(mesh);D.destroy(d);}
       } else {positions=accessor(p.attributes.POSITION);ids=accessor(p.attributes._BATCHID);indices=p.indices===undefined?Array.from({length:positions.length/3},(_,i)=>i):accessor(p.indices);}
+      if(onTriangle){
+        const points=[];
+        const vertex=i=>points[i]??=transform(matrix,positions.slice(i*3,i*3+3));
+        for(let i=0;i<indices.length;i+=3)onTriangle(vertex(indices[i]),vertex(indices[i+1]),vertex(indices[i+2]));
+        return;
+      }
       // Keep a bounded set of the largest roof triangles for each feature. Their
       // interior samples avoid neighbouring roads and walls better than a bbox.
       for(let i=0;i<indices.length;i+=3) {

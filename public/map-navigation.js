@@ -61,6 +61,30 @@ export class MapCamera {
     const ground=this.height(eye[0],-eye[2]);
     eye[1]=clamp(eye[1],Number.isFinite(ground)?ground+.035:.035,20);
   }
+  startFixedPan(point,anchor) {
+    const {eye,yaw}=this.state;
+    const clearance=Math.max(.035,eye[1]-(this.height(eye[0],-eye[2])??(eye[1]-.65)));
+    const pixel=2*Math.tan(Math.PI/6)/Math.max(1,this.size().height);
+    // A ground plane seen edge-on can span kilometres in a single pixel.
+    // Limit each axis to four times the local top-down scale.
+    const limit=4*clearance*pixel;
+    const fallback=Math.min(limit,Math.hypot(...subtract(eye,anchor))*pixel);
+    const axis=(dx,dy,direction)=>{
+      const a=this.plane({x:point.x-dx/2,y:point.y-dy/2},anchor[1]);
+      const b=this.plane({x:point.x+dx/2,y:point.y+dy/2},anchor[1]);
+      if(!a||!b)return scale(direction,fallback);
+      const delta=[a[0]-b[0],0,a[2]-b[2]];
+      const length=Math.hypot(...delta);
+      return length>limit?scale(delta,limit/length):delta;
+    };
+    const c=Math.cos(yaw),s=Math.sin(yaw);
+    const horizontal=axis(1,0,[-c,0,-s]),vertical=axis(0,1,[-s,0,c]);
+    return (from,to)=>{
+      const move=add(scale(horizontal,to.x-from.x),scale(vertical,to.y-from.y));
+      this.state.eye=add(this.state.eye,move);
+      this.constrain();
+    };
+  }
   pan(from,to,anchor) {
     const a=this.plane(from,anchor[1]),b=this.plane(to,anchor[1]);
     if(a&&b)this.state.eye=add(this.state.eye,subtract(a,b));
@@ -84,20 +108,21 @@ export class MapCamera {
   }
 }
 
-export function configureMapNavigation({element,state,ground,bounds,pick,activate,enabled,onChange}) {
+export function configureMapNavigation({element,state,ground,bounds,pick,activate,enabled,onChange,lockMousePan=false}) {
   const camera=new MapCamera(state,{ground,bounds,pick,size:()=>({width:element.clientWidth,height:element.clientHeight})});
-  const pointers=new Map();let anchor,orbit=false,pinch;
+  const pointers=new Map();let anchor,orbit=false,pinch,fixedPan;
   const point=e=>{const r=element.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top};};
   const pair=()=>{
     const [a,b]=[...pointers.values()];
     return {center:{x:(a.x+b.x)/2,y:(a.y+b.y)/2},distance:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y))};
   };
   function rebase() {
+    fixedPan=undefined;
     pinch=pointers.size>=2?pair():null;
     if(pointers.size)anchor=camera.anchor(pinch?.center??[...pointers.values()][0]);
   }
   function cancel() {
-    const ids=[...pointers.keys()];pointers.clear();pinch=null;
+    const ids=[...pointers.keys()];pointers.clear();pinch=null;fixedPan=undefined;
     for(const id of ids)if(element.hasPointerCapture(id))element.releasePointerCapture(id);
   }
   element.addEventListener('pointerdown',e=>{
@@ -105,6 +130,9 @@ export function configureMapNavigation({element,state,ground,bounds,pick,activat
     e.preventDefault();element.focus({preventScroll:true});pointers.set(e.pointerId,point(e));element.setPointerCapture(e.pointerId);
     if(pointers.size===1)orbit=e.button!==0||e.ctrlKey;
     rebase();
+    if(lockMousePan&&e.pointerType==='mouse'&&!orbit&&!pinch){
+      fixedPan=camera.startFixedPan(pointers.get(e.pointerId),anchor);
+    }
   },{capture:true});
   element.addEventListener('pointermove',e=>{
     if(!pointers.has(e.pointerId)||!enabled())return;
@@ -112,6 +140,7 @@ export function configureMapNavigation({element,state,ground,bounds,pick,activat
     if(pointers.size>=2) {
       const next=pair();camera.zoom(pinch.distance/next.distance,anchor);camera.pan(pinch.center,next.center,anchor);pinch=next;
     }else if(orbit)camera.orbit(after.x-before.x,after.y-before.y,anchor);
+    else if(fixedPan)fixedPan(before,after);
     else camera.pan(before,after,anchor);
     onChange();
   });

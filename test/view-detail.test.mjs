@@ -25,10 +25,9 @@ test('native scenery withholds draws until every sampled color is installed, inc
     Cartesian2:class {},Cartesian3:class {static distance(a,b){return b.distance||0;}},
     Color:{fromCssColorString:()=>({red:1,green:1,blue:1}),fromBytes:(...rgb)=>rgb},
     Matrix4:class {static toArray(){return [];}static inverseTransformation(){return {};}static fromTranslation(){return {};}static multiply(){return {};}},ImageBasedLighting:class {isDestroyed(){return false;}destroy(){}},
-    ClippingPlane:class {constructor(normal,distance){this.normal=normal;this.distance=distance;}},
-    ClippingPlaneCollection:class {constructor({planes}){this.planes=planes;}get length(){return this.planes.length;}get(i){return this.planes[i];}},
+    Cesium3DTile:class {visibility(){return 1;}},CullingVolume:{MASK_OUTSIDE:-1},
     Cesium3DTileColorBlendMode:{HIGHLIGHT:0},ShadowMode:{DISABLED:0},
-    Cesium3DTileset:{async fromUrl(){const root={tileLoad:new Event(),tileVisible:new Event(),tileUnload:new Event(),tileFailed:new Event(),asset:{},isDestroyed:()=>false};roots.push(root);return root;}},
+    Cesium3DTileset:{async fromUrl(){const root={root:{children:[],boundingSphere:{center:{distance:2000},radius:1}},tileLoad:new Event(),tileVisible:new Event(),tileUnload:new Event(),tileFailed:new Event(),asset:{},isDestroyed:()=>false};roots.push(root);return root;}},
   };
   const viewer={canvas:{getContext:()=>({getExtension:()=>null})},camera:{positionCartographic:{height:500},positionWC:{}},scene:{primitives:{add(){},remove(){}}}};
   const layer=createViewDetail(C,viewer);t.after(()=>layer.dispose());
@@ -48,10 +47,10 @@ test('native scenery withholds draws until every sampled color is installed, inc
   workerFrame();assert.equal(draw(first.model),0,'Partial color uploads must remain hidden');
   workerFrame();assert.equal(draw(first.model),1);assert.deepEqual(first.features[64].color,[80,80,80]);assert.equal(layer.ready,true);
   layer.setRadius(800);workerFrame();assert.equal(layer.status.mode,'flight');assert.equal(layer.status.radius,800);assert.equal(draw(first.model),1);
-  assert.equal(roots[0].clippingPlanes.enabled,true);assert.equal(roots[0].clippingPlanes.get(0).distance,800);
+  assert.equal(roots[0].root.visibility(),C.CullingVolume.MASK_OUTSIDE);
   first.tile.boundingSphere.center.distance=2000;workerFrame();assert.equal(draw(first.model),0,'Cached distant tiles must stop drawing during flight');assert.equal(layer.status.houses,0);
-  layer.setRadius(3000);workerFrame();assert.equal(draw(first.model),1,'Increasing the radius reuses already sampled tiles');assert.equal(roots[0].clippingPlanes.get(0).distance,3000);
-  layer.setRadius(0);workerFrame();assert.equal(draw(first.model),1);assert.equal(layer.status.radius,null);assert.equal(roots[0].clippingPlanes.enabled,false);
+  layer.setRadius(3000);workerFrame();assert.equal(draw(first.model),1,'Increasing the radius reuses already sampled tiles');assert.equal(roots[0].root.visibility(),1);
+  layer.setRadius(0);workerFrame();assert.equal(draw(first.model),1);assert.equal(layer.status.radius,null);assert.equal(roots[0].root.visibility(),1);
   const failed=addTile(roots[1],1);tiles.set(roots[1],[failed.tile]);workerFrame();
   const failedJob=worker.messages.filter(m=>m.type==='prepare').at(-1);
   worker.onmessage({data:{type:'prepared',id:failedJob.id,error:'Imagery temporarily unavailable'}});

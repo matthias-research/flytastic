@@ -23,9 +23,9 @@ async function manifest(url,signal) {
   const value=JSON.parse(new TextDecoder().decode(await response(url,signal,24*1024*1024)));
   manifests.set(url,value);while(manifests.size>6)manifests.delete(manifests.keys().next().value);return value;
 }
-async function discover(longitude,latitude,planes,signal,regions) {
+async function discover(longitude,latitude,planes,signal,regions,sources=SOURCES) {
   const found=[];
-  for(const [kind,url] of Object.entries(SOURCES)) {
+  for(const [kind,url] of Object.entries(sources)) {
     async function visit(tile,base,frame,axis,depth=0) {
       if(signal.aborted)throw signal.reason;
       if(depth>32)throw Error('Detail hierarchy too deep');
@@ -51,7 +51,7 @@ async function discover(longitude,latitude,planes,signal,regions) {
     return completeTileCoverage(found,regions);
   }
   // Ground-only mode retains its small view-based selection.
-  return {tiles:Object.keys(SOURCES).flatMap(kind=>found.filter(t=>t.kind===kind).sort((a,b)=>a.distance-b.distance).slice(0,DETAIL.maxTiles/2))};
+  return {tiles:Object.keys(sources).flatMap(kind=>found.filter(t=>t.kind===kind).sort((a,b)=>a.distance-b.distance).slice(0,DETAIL.maxTiles/2))};
 }
 async function draco() {
   return dracoReady ||= (async()=>{
@@ -102,12 +102,56 @@ async function colorsFor(tile,buffer,signal) {
   if(cache)try{await cache.put(cacheKey,new Response(JSON.stringify(colors)));const keys=await cache.keys();for(const key of keys.slice(0,Math.max(0,keys.length-128)))await cache.delete(key);}catch{}
   return {colors,cached:false};
 }
+async function walkGrid(east,north){
+  const {walkRegion,walkVertex,createWalkGrid}=await import('./walk-surface.js');
+  const region=walkRegion(east,north),signal=AbortSignal.timeout(30000);
+  const {tiles,groups}=await discover((region.bounds[0]+region.bounds[2])/2,(region.bounds[1]+region.bounds[3])/2,null,signal,[region],{houses:SOURCES.houses});
+  if(groups[0].error)throw Error(groups[0].error);
+  const surface=createWalkGrid(east,north);
+  // Include tiles behind and below the camera too. Rendering can cull those
+  // tiles while we still need their geometry to stand on or turn in place.
+  async function processTiles(){
+    while(tiles.length){
+      const tile=tiles.pop(),buffer=await response(tile.url,signal,16*1024*1024);
+      const vertices=new WeakMap();
+      function project(p){
+        if(!vertices.has(p))vertices.set(p,walkVertex(p));
+        return vertices.get(p);
+      }
+      await buildingSamples(buffer,tile.frame,draco,tile.upAxis,undefined,
+        (a,b,c)=>surface.triangle(project(a),project(b),project(c)));
+    }
+  }
+  await Promise.all([processTiles(),processTiles()]);
+  return surface.grid;
+}
 self.onmessage=async({data})=>{
+  if(data.type==='walk'){
+    try{
+      const grid=await walkGrid(data.east,data.north);
+      self.postMessage({type:'walk',grid},[grid.heights.buffer]);
+    }catch(error){self.postMessage({type:'walk',error:error.message});}
+    return;
+  }
   if(data.type==='extract') {
     try {
       if(!data.tile.url.startsWith('https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/'))throw Error('Unexpected building source');
       const buffer=data.buffer||await response(data.tile.url,undefined,16*1024*1024);
       const triangles=await buildingSamples(buffer,data.tile.frame,draco,data.tile.upAxis,{part:data.part,feature:data.feature});
+      if(data.texture){
+        // Assemble large custom models here. Only the final binary and colour
+        // lookup cross back to the viewer, never the expanded geometry.
+        const {expandHouse}=await import('./house-layout.js');
+        const {prepareHouse,houseGeometry}=await import('./house-geometry.js');
+        const {packGlb}=await import('./house-export.js');
+        const {faceColorPixels}=await import('./house-colors.js');
+        const {house,colors,atlas}=data.texture;
+        const model=house?expandHouse(house,triangles):prepareHouse(triangles,undefined,{pack:false});
+        const bytes=packGlb(houseGeometry(model,atlas,{colors})),pixels=faceColorPixels(model,colors);
+        const glb=new Blob([bytes],{type:'model/gltf-binary'});
+        self.postMessage({type:'extracted',id:data.id,house:{origin:model.origin,glb,pixels}},[pixels.buffer]);
+        return;
+      }
       const source=resolveBuildingSource(buffer,data);
       self.postMessage({type:'extracted',id:data.id,triangles,source});
     }catch(error){self.postMessage({type:'extracted',id:data.id,error:error.message});}

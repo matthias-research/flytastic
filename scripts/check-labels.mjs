@@ -23,6 +23,7 @@ try {
     report[model.id]=await page.evaluate(()=>window.flytastic.labels);
     await page.screenshot({path:`.local/labels-${model.id}.png`});
     const pose=await page.evaluate(()=>window.flytasticSession.camera());
+    if(await page.locator('#view-options').isHidden())await page.click('#view-menu');
     await page.locator('#village-names').uncheck();await page.locator('#mountain-peaks').uncheck();
     await page.waitForFunction(()=>window.flytastic.labels.shown===0);
     assert.deepEqual(await page.evaluate(()=>window.flytasticSession.camera()),pose,'Layer toggles preserve camera');
@@ -30,6 +31,7 @@ try {
     await page.reload();
     await page.waitForFunction(()=>window.flytastic?.ready,null,{timeout:120000});
     assert.equal(await page.locator('#village-names').isChecked(),false);assert.equal(await page.locator('#mountain-peaks').isChecked(),false);
+    if(await page.locator('#view-options').isHidden())await page.click('#view-menu');
     await page.locator('#mountain-peaks').check();
     await page.waitForFunction(()=>window.flytastic.labels.shown>0,null,{timeout:60000});
     await page.screenshot({path:`.local/peaks-${model.id}.png`});

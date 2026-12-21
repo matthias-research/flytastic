@@ -6,8 +6,39 @@ import {resolveHouseMembers,sameHouseTile} from './house-source.js';
 const SOURCES={houses:'https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/v1/20260520/tileset.json',trees:'https://3d.geo.admin.ch/ch.swisstopo.vegetation.3d/v1/20250728/tileset.json'};
 const partsOf=content=>content.innerContents?.length?content.innerContents.flatMap(partsOf):[content];
 
-// Cesium traverses the nationwide hierarchies by screen-space error. There is
-// no camera-centred radius here; each source has its own bounded LRU cache.
+// Cesium 1.146 normally constructs every descendant of an external tileset
+// synchronously (up to tens of thousands here). For these explicit Swiss
+// hierarchies, let Cesium create one level at a time as it traverses the view.
+// Only these two instances are adapted. The shader clips the exact radius.
+export function streamHierarchy(C,tileset,inRadius,clock=()=>performance.now()){
+  const load=tileset.loadTileset,remaining=new WeakMap();
+  let budget=1;
+  function visibility(frameState,mask){
+    if(!inRadius(this))return C.CullingVolume.MASK_OUTSIDE;
+    const result=C.Cesium3DTile.prototype.visibility.call(this,frameState,mask);
+    if(result!==C.CullingVolume.MASK_OUTSIDE&&budget>0&&remaining.has(this)){
+      const start=clock(),{resource,asset,children}=remaining.get(this);
+      remaining.delete(this);
+      for(const root of children)tileset.loadTileset(resource,{asset,root},this);
+      budget-=clock()-start;
+    }
+    return result;
+  }
+  function adapt(tile){
+    tile.visibility=visibility;
+    for(const child of tile.children)adapt(child);
+  }
+  adapt(tileset.root);
+  tileset.loadTileset=function(resource,json,parent){
+    const {children,...root}=json.root;
+    const tile=load.call(this,resource,{...json,root},parent);
+    tile.visibility=visibility;
+    if(children?.length)remaining.set(tile,{resource,asset:json.asset,children});
+    return tile;
+  };
+  return ()=>{budget=1;};
+}
+
 export function createViewDetail(C,viewer,{enabled=true,materialDetail=true}={}){
   const entries=new Map(),roots=[],appearance={lights:1,ambient:1,walls:'#a6a194'};
   const warmup=createDetailShaderWarmup(C,viewer);
@@ -19,23 +50,6 @@ export function createViewDetail(C,viewer,{enabled=true,materialDetail=true}={})
   const textures=createHouseTextures(C,viewer,record=>shaderFor('textured',record),warmup);
   function shaders(){return [...roots.map(r=>r.shader),...[...entries.values()].flatMap(e=>(e.customModels||[]).map(m=>m.shader))].filter(s=>s&&!s.isDestroyed());}
   const inRadius=tile=>!radius||C.Cartesian3.distance(viewer.camera.positionWC,tile.boundingSphere.center)-tile.boundingSphere.radius<=radius;
-  function clipFlightRequests(root){
-    if(!root.tileset)return;
-    if(radius&&!root.clips){
-      // A camera-centred bounding cube culls hierarchy branches before download.
-      // The shared material clips the exact spherical radius, including custom houses.
-      root.clips=new C.ClippingPlaneCollection({unionClippingRegions:true,planes:[[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]].map(n=>new C.ClippingPlane(new C.Cartesian3(...n),radius))});
-      root.tileset.clippingPlanes=root.clips;
-    }
-    if(root.clips){
-      root.clips.enabled=Boolean(radius);
-      if(radius){
-        for(let i=0;i<root.clips.length;i++)root.clips.get(i).distance=radius;
-        const origin=C.Matrix4.inverseTransformation(root.tileset.clippingPlanesOriginMatrix,new C.Matrix4());
-        root.clips.modelMatrix=C.Matrix4.multiply(origin,C.Matrix4.fromTranslation(viewer.camera.positionWC,new C.Matrix4()),root.clips.modelMatrix);
-      }
-    }
-  }
   function drop(tile){
     const entry=entries.get(tile);if(!entry)return;entry.dead=true;
     if(busy===entry){worker?.postMessage({type:'cancel'});busy=undefined;}
@@ -70,6 +84,7 @@ export function createViewDetail(C,viewer,{enabled=true,materialDetail=true}={})
         colorBlendMode:C.Cesium3DTileColorBlendMode.HIGHLIGHT,shadows:C.ShadowMode.DISABLED,show:enabled,
       });
       if(disposed){tileset.destroy();return;}
+      root.beginFrame=streamHierarchy(C,tileset,inRadius);
       root.tileset=tileset;
       root.removeLoad=tileset.tileLoad.addEventListener(tile=>{
         const url=tile.content.url;if(!url)return;
@@ -128,7 +143,7 @@ export function createViewDetail(C,viewer,{enabled=true,materialDetail=true}={})
     frame(){
       if(disposed)return;warmup.frame();frameNumber++;
       const height=viewer.camera.positionCartographic.height;
-      for(const root of roots)if(root.tileset){root.tileset.show=enabled&&height<(root.kind==='houses'?30000:15000);clipFlightRequests(root);}
+      for(const root of roots)if(root.tileset){root.tileset.show=enabled&&height<(root.kind==='houses'?30000:15000);root.beginFrame();}
       if(!enabled)return;
       startWorker();const deadline=performance.now()+1;let count=0;
       for(const entry of entries.values()){

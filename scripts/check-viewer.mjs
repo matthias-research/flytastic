@@ -36,6 +36,23 @@ async function checkMapNavigation(label) {
   const start=await snapshot();await page.mouse.move(770,585,{steps:5});await page.mouse.up();await page.waitForTimeout(50);
   const panned=await snapshot();assert.notDeepEqual(panned.pose.eye,start.pose.eye,'First drag pans immediately');
   assert.equal(panned.pose.yaw,start.pose.yaw);assert.equal(panned.pose.pitch,start.pose.pitch);
+  if(label!=='original'){
+    // A long upward drag used to accelerate dramatically near the horizon.
+    await page.mouse.move(650,560);await page.mouse.down();
+    let previous=panned.pose.eye,first;
+    for(let y=500;y>=200;y-=60){
+      await page.mouse.move(650,y,{steps:3});
+      const {eye}=(await snapshot()).pose;
+      const delta=[eye[0]-previous[0],eye[2]-previous[2]];
+      first??=delta;
+      assert.ok(Math.hypot(...first)>1e-6);
+      assert.ok(Math.hypot(delta[0]-first[0],delta[1]-first[1])<1e-8,'Equal mouse travel gives equal map travel');
+      previous=eye;
+    }
+    await page.mouse.move(650,560);await page.mouse.up();
+    const returned=(await snapshot()).pose.eye;
+    assert.ok(Math.hypot(returned[0]-panned.pose.eye[0],returned[2]-panned.pose.eye[2])<1e-8);
+  }
   await page.mouse.move(720,560);await page.mouse.down({button:'right'});await page.mouse.move(770,535,{steps:5});await page.mouse.up({button:'right'});await page.waitForTimeout(50);
   const orbited=await snapshot();assert.notEqual(orbited.pose.yaw,panned.pose.yaw);assert.notEqual(orbited.pose.pitch,panned.pose.pitch);assert.notDeepEqual(orbited.pose.eye,panned.pose.eye);
   await page.keyboard.down('Control');await page.mouse.move(720,560);await page.mouse.down();await page.mouse.move(695,545,{steps:3});await page.mouse.up();await page.keyboard.up('Control');await page.waitForTimeout(50);

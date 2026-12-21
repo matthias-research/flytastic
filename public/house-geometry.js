@@ -234,7 +234,7 @@ export function faceColorKey(house,face){
 }
 export function faceBaseColor(house,face,colors={}){return colors[faceColorKey(house,face)]|| (surfaceKind(house,face)==='wall'?'#a6a194':'#827468');}
 export function hasHouseUvs(house){return Boolean(house?.uvs||house?.faces?.[0]?.rect);}
-export function houseGltf(house,image,{previewFaceIds=false,colors={}}={}) {
+export function houseGeometry(house,image,{previewFaceIds=false,colors={}}={}) {
   const positions=[],uv=[],normals=[],faceIds=[],houseFaces=[],vertexColors=[],min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
   const textured=Boolean(image)&&hasHouseUvs(house);
   for(const [faceIndex,face] of house.faces.entries())face.members.forEach((index,i)=>{
@@ -252,19 +252,25 @@ export function houseGltf(house,image,{previewFaceIds=false,colors={}}={}) {
   add('_HOUSE_FACE',houseFaces,'SCALAR');if(previewFaceIds)add('_PREVIEW_FACE',faceIds,'SCALAR');if(!textured)add('COLOR_0',vertexColors,'VEC3');
   const length=arrays.reduce((n,a)=>n+a.byteLength,0),bytes=new Uint8Array(length);
   let at=0;const views=arrays.map(a=>{bytes.set(new Uint8Array(a.buffer),at);const view={buffer:0,byteOffset:at,byteLength:a.byteLength};at+=a.byteLength;return view;});
-  let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
-  return {asset:{version:'2.0'},extensionsUsed:['KHR_materials_unlit'],scene:0,scenes:[{nodes:[0]}],nodes:[{mesh:0}],
-    buffers:[{byteLength:length,uri:`data:application/octet-stream;base64,${btoa(binary)}`}],bufferViews:views,accessors,
+  const gltf={asset:{version:'2.0'},extensionsUsed:['KHR_materials_unlit'],scene:0,scenes:[{nodes:[0]}],nodes:[{mesh:0}],
+    buffers:[{byteLength:length}],bufferViews:views,accessors,
     ...(textured?{images:[{uri:image}],samplers:[{magFilter:9729,minFilter:9987,wrapS:33071,wrapT:33071}],textures:[{source:0,sampler:0}]}:{}),
     materials:[{extensions:{KHR_materials_unlit:{}},doubleSided:true,pbrMetallicRoughness:{...(textured?{baseColorTexture:{index:0}}:{}),metallicFactor:0,roughnessFactor:1}}],
     meshes:[{primitives:[{attributes,material:0}]}]};
+  return {gltf,geometry:bytes};
+}
+export function houseGltf(house,image,options){
+  const {gltf,geometry}=houseGeometry(house,image,options);
+  let binary='';for(let i=0;i<geometry.length;i+=8192)binary+=String.fromCharCode(...geometry.subarray(i,i+8192));
+  gltf.buffers[0].uri=`data:application/octet-stream;base64,${btoa(binary)}`;
+  return gltf;
 }
 
 export async function loadHouseModel(C,viewer,house,image,options={}) {
   const {previewFaceIds=false,colors,...modelOptions}=options;
   // A Blob model has no HTTP base directory; resolve atlas URLs before handing it to Cesium.
   const resolvedImage=image?new URL(image,location.href).href:undefined;
-  const url=URL.createObjectURL(new Blob([JSON.stringify(houseGltf(house,resolvedImage,{previewFaceIds,colors}))],{type:'model/gltf+json'}));
+  const url=URL.createObjectURL(house.glb??new Blob([JSON.stringify(houseGltf(house,resolvedImage,{previewFaceIds,colors}))],{type:'model/gltf+json'}));
   try {
     const model=await C.Model.fromGltfAsync({url,modelMatrix:C.Matrix4.fromTranslation(new C.Cartesian3(...house.origin)),upAxis:C.Axis.Z,forwardAxis:C.Axis.X,
       incrementallyLoadTextures:false,shadows:C.ShadowMode.DISABLED,environmentMapOptions:{enabled:false},...modelOptions});

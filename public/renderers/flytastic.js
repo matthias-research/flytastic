@@ -227,6 +227,7 @@ return {
   setWinter(enabled,line){winter=enabled;snowLine=line;},
   prepare:async(east,north)=>terrain.ground(east,north),
   ground:(east,north)=>terrain.ground(east,north),
+  walkGround:(east,north)=>terrain.walkGround(east,north),
   labelGround:p=>terrain.ground(p.east,p.north),
   projectLabel:(p,height,pose)=>projectLabel(pose,[p.east,height,-p.north],canvas.clientWidth,canvas.clientHeight),
   labelVisible(p,height,pose) {
@@ -251,7 +252,7 @@ return {
   refreshTiles();pump();uploadTexture();uploadGeometry();updateGeometry();
   gl.clearColor(.56,.68,.73,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.useProgram(prog);
   gl.uniform1i(snowEnabledLocation,winter?1:0);gl.uniform1f(snowLineLocation,snowLine);
-  gl.uniformMatrix4fv(projectionLocation,false,perspective(Math.PI/3,w/h,.03,100));gl.uniformMatrix4fv(cameraLocation,false,view(state.eye,state.yaw,state.pitch,state.roll));
+  gl.uniformMatrix4fv(projectionLocation,false,perspective(Math.PI/3,w/h,(state.near??30)/1000,100));gl.uniformMatrix4fv(cameraLocation,false,view(state.eye,state.yaw,state.pitch,state.roll));
   for(const mask of coverage.values()) {
     gl.activeTexture(gl.TEXTURE0+mask.unit); gl.bindTexture(gl.TEXTURE_2D,mask.texture);
     if(mask.dirty) { gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,mask.width,mask.height,gl.RED_INTEGER,gl.UNSIGNED_BYTE,mask.data); mask.dirty=false; }

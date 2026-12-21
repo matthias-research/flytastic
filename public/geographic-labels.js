@@ -3,6 +3,62 @@ import { overlaps, labelBox } from './overlay-layout.js';
 import {createRouteLabels} from './route-labels.js';
 import { validatePlaceFlags, validateVillageFlags, resolvePlaceFlag, fetchFlagBytes } from './overlay-flags.js';
 
+// Keep drawing the last completed selection while the next one is prepared.
+// Each yield is a budget checkpoint, except 'waiting' which ends this frame.
+export function createLabelSelection(renderer,groups,enabled,clock=()=>performance.now()){
+  let selected=[],pending,next=0;
+  function* select(state,width,height){
+    const [east,,z]=state.eye,candidates=[];
+    for(const [key,entries] of Object.entries(groups))if(enabled[key]){
+      for(let i=0;i<entries.length;i++){
+        if(i%256===0)yield;
+        const p=entries[i],dx=p.east-east,dy=p.north+z;
+        const limit=key==='peaks'?65:p.kind==='city'?80:p.kind==='town'?35:12;
+        const squared=dx*dx+dy*dy;
+        if(squared>limit*limit)continue;
+        const weight=key==='peaks'?1+p.elevation/2000:p.kind==='city'?5:p.kind==='town'?2:1;
+        candidates.push({p,priority:squared/(weight*weight)});
+      }
+    }
+    candidates.sort((a,b)=>a.priority-b.priority);
+    const places=candidates.slice(0,180).map(c=>c.p);
+    yield;
+    const heights=renderer.labelAltitudes?yield* renderer.labelAltitudes(places):undefined;
+    const result=[],count={villages:0,peaks:0};
+    for(const [i,p] of places.entries()){
+      if(!enabled[p.group]||count[p.group]>=40)continue;
+      yield;
+      let altitude=heights?.[i];
+      if(!heights){
+        const ground=renderer.labelGround(p);
+        if(!Number.isFinite(ground)||ground<=0)continue;
+        altitude=Math.max(ground,p.group==='peaks'?p.elevation/1000:ground)+.045;
+        yield;
+      }
+      if(!Number.isFinite(altitude))continue;
+      const pixel=renderer.projectLabel(p,altitude,state);
+      if(!pixel||pixel.x<0||pixel.x>width||pixel.y<0||pixel.y>height)continue;
+      if(!heights&&!renderer.labelVisible(p,altitude,state))continue;
+      const text=p.group==='peaks'?`▲ ${p.name} · ${Math.round(p.elevation).toLocaleString('en-CH')} m`:p.name;
+      result.push({p,altitude,text});count[p.group]++;
+    }
+    return result;
+  }
+  return {
+    invalidate(){next=0;},
+    frame(state,now,width,height){
+      if(!pending&&now>=next){pending=select(state,width,height);next=now+250;}
+      const deadline=clock()+1;
+      while(pending&&clock()<deadline){
+        const {done,value}=pending.next();
+        if(done){selected=value;pending=undefined;}
+        else if(value==='waiting')break;
+      }
+      return selected;
+    },
+  };
+}
+
 // One bounded canvas overlay shared by both renderers. Terrain reads use only
 // existing local/loaded data; optional labels never trigger scenery requests.
 export function createGeographicLabels(renderer,setCredit) {
@@ -12,7 +68,8 @@ export function createGeographicLabels(renderer,setCredit) {
   const groups={villages:[],peaks:[]},enabled={},status={villages:'loading',peaks:'loading',flags:'loading',villageFlags:'loading',villageImages:0,shown:0};
   const loadErrors={};
   const drawRoutes=createRouteLabels(renderer);
-  let selected=[],next=0,flags,image,villageFlags,villageImage,destroyed=false;
+  const selection=createLabelSelection(renderer,groups,enabled);
+  let flags,image,villageFlags,villageImage,destroyed=false;
   const controls={villages:document.getElementById('village-names'),peaks:document.getElementById('mountain-peaks')};
   const params=new URLSearchParams(location.search);
   function report() {
@@ -22,7 +79,7 @@ export function createGeographicLabels(renderer,setCredit) {
   for(const [key,control] of Object.entries(controls)) {
     enabled[key]=params.get(key)!=='0';control.checked=enabled[key];
     control.onchange=()=>{
-      enabled[key]=control.checked;next=0;selected=[];
+      enabled[key]=control.checked;selection.invalidate();
       const url=new URL(location.href);url.searchParams.set(key,enabled[key]?'1':'0');history.replaceState(null,'',url);report();
     };
   }
@@ -50,7 +107,7 @@ export function createGeographicLabels(renderer,setCredit) {
         return {...p,east:east/1000,north:north/1000,group:key};
       });
       if(destroyed)return;
-      status[key]='ready';controls[key].disabled=false;next=0;
+      status[key]='ready';controls[key].disabled=false;selection.invalidate();
       if(key==='villages')loadFlags();
     } catch(error) {if(!destroyed){status[key]='error';loadErrors[key]=error.message;console.warn(`Optional ${key} overlay: ${error.message}`);}}
     report();
@@ -66,7 +123,7 @@ export function createGeographicLabels(renderer,setCredit) {
       if(bytes.length<24||header.getUint32(0)!==0x89504e47||header.getUint32(16)!==flags.sheet.width||header.getUint32(20)!==flags.sheet.height)throw Error('Invalid flag image');
       url=URL.createObjectURL(new Blob([bytes],{type:'image/png'}));
       const decoded=new Image();decoded.src=url;await decoded.decode();
-      if(!destroyed){image=decoded;status.flags='ready';next=0;}
+      if(!destroyed){image=decoded;status.flags='ready';}
     } catch(error){if(!destroyed){status.flags='error';loadErrors.flags=error.message;console.warn(`Optional flags: ${error.message}`);}}
     finally{if(url)URL.revokeObjectURL(url);report();}
   }
@@ -82,7 +139,7 @@ export function createGeographicLabels(renderer,setCredit) {
         const decoded=new Image();decoded.src=url;await decoded.decode();
         if(destroyed)return;villageImage=decoded;
       }
-      if(!destroyed){villageFlags=assets;status.villageFlags='ready';status.villageImages=assets.mapping.size;next=0;}
+      if(!destroyed){villageFlags=assets;status.villageFlags='ready';status.villageImages=assets.mapping.size;}
     } catch(error){if(!destroyed){status.villageFlags='error';loadErrors.villageFlags=error.message;console.warn(`Optional village images: ${error.message}`);}}
     finally{if(url)URL.revokeObjectURL(url);report();}
   }
@@ -93,32 +150,7 @@ export function createGeographicLabels(renderer,setCredit) {
       const width=canvas.clientWidth,height=canvas.clientHeight,dpr=Math.min(devicePixelRatio,2);
       if(canvas.width!==Math.round(width*dpr)||canvas.height!==Math.round(height*dpr)){canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr);}
       ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,width,height);status.shown=0;
-      if(now>=next) {
-        next=now+250;
-        const candidates=[];
-        for(const [key,entries] of Object.entries(groups))if(enabled[key])for(const p of entries) {
-          const distance=Math.hypot(p.east-state.eye[0],p.north+state.eye[2]);
-          const limit=key==='peaks'?65:p.kind==='city'?80:p.kind==='town'?35:12;
-          if(distance>limit)continue;
-          // Nearer peaks and larger settlements take precedence. Reserve room
-          // for each type before the final shared collision layout.
-          const priority=key==='peaks'?distance/(1+p.elevation/2000):distance/({city:5,town:2,village:1}[p.kind]);
-          candidates.push({p,distance,priority});
-        }
-        candidates.sort((a,b)=>a.priority-b.priority);
-        selected=[];const count={villages:0,peaks:0};
-        for(const {p,distance} of candidates.slice(0,180)) {
-          if(count[p.group]>=40)continue;
-          const ground=renderer.labelGround(p);
-          if(!Number.isFinite(ground)||ground<=0)continue;
-          const altitude=Math.max(ground,p.group==='peaks'?p.elevation/1000:ground)+.045;
-          const pixel=renderer.projectLabel(p,altitude,state);
-          if(!pixel||pixel.x<0||pixel.x>width||pixel.y<0||pixel.y>height||!renderer.labelVisible(p,altitude,state))continue;
-          // Display published summit elevations; sampled ground only anchors labels.
-          const text=p.group==='peaks'?`▲ ${p.name} · ${Math.round(p.elevation).toLocaleString('en-CH')} m`:p.name;
-          selected.push({p,altitude,text,distance});count[p.group]++;
-        }
-      }
+      const selected=selection.frame(state,now,width,height);
       const blocked=[...document.querySelectorAll('header,aside,.place-search,.flight-controls,footer,#message,#renderer-credits,#overlay-credits,#view-menu,#locate,.telemetry,#house-card')]
         .filter(el=>!el.hidden).map(el=>el.getBoundingClientRect()).filter(r=>r.width&&r.height);
       ctx.font='600 14px "Segoe UI",sans-serif';ctx.textAlign='center';ctx.textBaseline='bottom';ctx.lineJoin='round';ctx.lineWidth=3;

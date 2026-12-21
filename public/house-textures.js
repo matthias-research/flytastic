@@ -1,6 +1,5 @@
-import {loadHouseModel,prepareHouse} from './house-geometry.js';
+import {loadHouseModel} from './house-geometry.js';
 import {housesOverlap,sourceMembers} from './house-source.js';
-import {expandHouse} from './house-layout.js';
 import {extractBuilding} from './house-building.js';
 
 // One manifest fetch per detail session; full geometry/images only for resident tiles.
@@ -23,8 +22,11 @@ export function createHouseTextures(C,viewer,shaderFactory,warmup,excludeHouse) 
         const response=await fetch(url,{signal:AbortSignal.any([abort.signal,entry.textureAbort.signal])});
         if(!response.ok)throw Error('Texture record unavailable');
         const record=await response.json();if(!record||disposed||entry.dead){count--;continue;}
-        const {triangles}=await extractBuilding(record.source,await (await fetch(entry.blob)).arrayBuffer(),entry.textureAbort.signal);
-        record.house=record.house?expandHouse(record.house,triangles):prepareHouse(triangles,undefined,{pack:false});if(disposed||entry.dead){count--;continue;}
+        const buffer=await (await fetch(entry.blob,{signal:entry.textureAbort.signal})).arrayBuffer();
+        const atlas=record.atlas?new URL(record.atlas,location.href).href:undefined;
+        const {house}=await extractBuilding(record.source,buffer,entry.textureAbort.signal,{house:record.house,colors:record.colors,atlas});
+        if(disposed||entry.dead){count--;continue;}
+        record.house=house;
         const features=sourceMembers(record.source).map(m=>{const part=entry.parts[m.part];return part&&m.feature<part.featuresLength?part.getFeature(m.feature):undefined;});
         if(features.some(f=>!f)){count--;continue;}
         const shader=shaderFactory(record);owned={shader,entry,ready:false,gpuPending:new Set(),canDraw:entry.canDraw};entry.customModels.push(owned);

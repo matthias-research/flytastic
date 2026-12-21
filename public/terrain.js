@@ -32,6 +32,15 @@ export class Terrain {
     return (this.height(ix, iy) * (1-u) + this.height(ix+1, iy) * u) * (1-v)
       + (this.height(ix, iy+1) * (1-u) + this.height(ix+1, iy+1) * u) * v;
   }
+  // At eye level, even the difference between bilinear interpolation and
+  // the rendered triangle can bury the camera on a 100 m original grid.
+  walkGround(east,north) {
+    const x=(east-this.origin[0])/this.step,y=(north-this.origin[1])/this.step;
+    const ix=Math.floor(x),iy=Math.floor(y),u=x-ix,v=y-iy;
+    const a=this.height(ix,iy),b=this.height(ix+1,iy),c=this.height(ix,iy+1),d=this.height(ix+1,iy+1);
+    if((ix+iy)%2===0)return u>v?a*(1-u)+b*(u-v)+d*v:a*(1-v)+c*(v-u)+d*u;
+    return u+v<=1?a*(1-u-v)+b*u+c*v:b*(1-v)+c*(1-u)+d*(u+v-1);
+  }
   normal(east,north) {
     // Fixed source-grid spacing keeps normals consistent across LOD and imagery
     // tile boundaries. GPU axes are east/up/negative-north.

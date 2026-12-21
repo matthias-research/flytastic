@@ -7,6 +7,12 @@ const ease=(value,target,dt,tau)=>value+(target-value)*-Math.expm1(-dt/tau);
 const signedAngle=angle=>Math.atan2(Math.sin(angle),Math.cos(angle));
 export const maximumFlightSpeed=clearance=>1000+clamp((clearance-100)/900,0,1)*4000;
 export const MIN_PITCH=radians(-60),MAX_PITCH=radians(60);
+export const maximumWalkSpeed=50;
+// Reserve the lower half of the stick for normal walking up to 5 km/h.
+export const walkThrottle=y=>y<=.5?y*.2:.1+1.8*(y-.5);
+export const walkHeight=t=>t<=.5?2+16*t:10+180*(t-.5);
+export const walkHeightPosition=h=>h<=10?(h-2)/16:.5+(h-10)/180;
+const walkSteering=x=>Math.sign(x)*Math.max(0,(Math.abs(x)-.2)/.8);
 
 export class FlightController {
   constructor(position,sampleGround=()=>0,bounds=null) {
@@ -17,9 +23,44 @@ export class FlightController {
     this.x=0;this.y=0;this.speedLimit=5000;this.viewPitch=this.state.pitch;
     // Automatic pitch state, retained for reference:
     // this.viewPitch=radians(-20);this.pitchHistorySeconds=0;
-    this.boundaryReached=false;
+    this.boundaryReached=false;this.walking=false;this.waiting=false;this.blocked=false;
   }
-  get speed(){return Math.min(this.speedLimit,maximumFlightSpeed(this.state.height-(this.lastGround??this.state.height)));}
+  get speed(){return this.walking?maximumWalkSpeed:Math.min(this.speedLimit,maximumFlightSpeed(this.state.height-(this.lastGround??this.state.height)));}
+  setWalk(enabled,height,sampleObstacle){
+    this.walking=enabled;this.sampleObstacle=sampleObstacle;
+    this.clearance=enabled?clamp(height,2,100):clamp(height,100,2000);
+    this.cruise=false;this.waiting=false;this.blocked=false;this.state.velocity=this.state.turn=this.x=this.y=0;
+    this.state.roll=0;this.returning=!enabled;
+  }
+  walkStep(dt,east,north){
+    const s=this.state,h=this.clearance;
+    let ground=this.sampleGround(east,north),top=this.sampleObstacle(east,north);
+    // Probe beyond the longest step (23.2 cm) to avoid creeping along walls.
+    const contact=this.blocked&&s.velocity>0
+      ? Math.max(top,this.sampleObstacle(s.east+.35*Math.sin(s.heading),s.north+.35*Math.cos(s.heading)))
+      : top;
+    this.waiting=!Number.isFinite(ground)||!Number.isFinite(contact);
+    this.blocked=false;
+    if(s.velocity>0&&!this.waiting&&contact>ground){
+      // A high target alone cannot clear a wall while the camera is rising.
+      // If Walk started on a roof, allow crossing it and walking off the edge.
+      const here=this.sampleObstacle(s.east,s.north);
+      this.waiting=!Number.isFinite(here);
+      this.blocked=contact>here&&contact+2>Math.min(ground+h,s.height)+.01;
+    }
+    if(this.waiting||this.blocked){
+      s.velocity=0;
+      ground=this.sampleGround(s.east,s.north);
+      top=this.sampleObstacle(s.east,s.north);
+      if(!Number.isFinite(ground)||!Number.isFinite(top))return;
+    }else{
+      s.east=east;s.north=north;
+    }
+    this.lastGround=ground;
+    const floor=Math.max(ground,top)+2,target=Math.max(ground+h,floor);
+    const tau=s.height>target ? .48 : .16;
+    s.height=Math.max(floor,ease(s.height,target,dt,tau));
+  }
   followTerrain(dt) {
     const s=this.state, sample=(east,north)=>this.sampleGround(s.east+east,s.north+north);
     const measured=sample(0,0);
@@ -36,7 +77,8 @@ export class FlightController {
       const ahead=height(Math.sin(s.heading)*distance,Math.cos(s.heading)*distance);
       target=Math.max(target,ahead+buffer-Math.abs(distance)*.18);
     }
-    s.height=Math.min(20000,Math.max(ground+Math.min(h,80),ease(s.height,target,dt,.7+h/1800)));
+    if(this.returning&&s.height>=ground+80)this.returning=false;
+    s.height=Math.min(20000,Math.max(ground+(this.returning?2:Math.min(h,80)),ease(s.height,target,dt,.7+h/1800)));
   }
   step(elapsed) {
     if(this.clearance===null) {
@@ -49,22 +91,27 @@ export class FlightController {
       const dt=Math.min(remaining,1/60),s=this.state;
       // Automatic pitch: const previousEast=s.east,previousNorth=s.north,previousHeight=s.height;
       const throttle=clamp(this.y,0,1),motion=throttle>.02?throttle:Number(this.cruise);
-      s.velocity=approach(s.velocity,motion,dt/.35);
-      s.turn=approach(s.turn,clamp(this.x,-1,1),dt);
-      s.heading=(s.heading+s.turn*radians(10)*dt+Math.PI*2)%(Math.PI*2);
+      s.velocity=approach(s.velocity,this.walking?walkThrottle(motion):motion,dt/(this.walking ? .15 : .35));
+      const steering=clamp(this.x,-1,1);
+      s.turn=this.walking?walkSteering(steering):approach(s.turn,steering,dt);
+      s.heading=(s.heading+s.turn*radians(this.walking?30:10)*dt+Math.PI*2)%(Math.PI*2);
       const distance=s.velocity*this.speed/3.6*dt;
-      s.east+=Math.sin(s.heading)*distance;s.north+=Math.cos(s.heading)*distance;
+      let east=s.east+Math.sin(s.heading)*distance,north=s.north+Math.cos(s.heading)*distance;
       if(this.bounds) {
-        const [west,south,east,north]=this.bounds;
-        const x=clamp(s.east,west,east),y=clamp(s.north,south,north);
-        if(x!==s.east||y!==s.north) {
-          s.east=x;s.north=y;s.velocity=0;s.turn=0;
+        const [west,south,right,top]=this.bounds;
+        const x=clamp(east,west,right),y=clamp(north,south,top);
+        if(x!==east||y!==north) {
+          east=x;north=y;s.velocity=0;s.turn=0;
           this.cruise=false;this.x=this.y=0;this.boundaryReached=true;
         }
       }
-      const targetRoll=s.turn*radians(10)*Math.sign(s.velocity);
-      s.roll=signedAngle(s.roll+signedAngle(targetRoll-s.roll)*-Math.expm1(-dt/.2));
-      this.followTerrain(dt);
+      if(this.walking)this.walkStep(dt,east,north);
+      else{
+        s.east=east;s.north=north;
+        const targetRoll=s.turn*radians(10)*Math.sign(s.velocity);
+        s.roll=signedAngle(s.roll+signedAngle(targetRoll-s.roll)*-Math.expm1(-dt/.2));
+        this.followTerrain(dt);
+      }
       /* Automatic pitch disabled: the pitch selector now controls viewPitch.
       const horizontalDistance=Math.hypot(s.east-previousEast,s.north-previousNorth);
       const pathAngle=Math.atan2(s.height-previousHeight,Math.max(horizontalDistance,dt));
