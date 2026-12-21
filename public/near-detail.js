@@ -95,7 +95,7 @@ const leaves=content=>content.innerContents?.length?content.innerContents.flatMa
 // It never changes Cesium prototypes or the global request scheduler.
 export function createNearDetail(C,viewer,{workerFactory=()=>new Worker(new URL('./near-detail-worker.js',import.meta.url),{type:'module',credentials:'same-origin'}),warmupFactory=createDetailShaderWarmup,terrain,excludeHouse,materialDetail=true}={}) {
   const entries=new Map(),failed=new Map();
-  const appearance={lights:1,ambient:1,walls:'#a6a194'};
+  const appearance={lights:1,ambient:1,walls:'#e9e7e2'};
   let visible=true,cameraRadius=0;
   const warmup=warmupFactory(C,viewer);
   const textures=createHouseTextures(C,viewer,record=>{const shader=createSceneryShader(C,'textured',appearance,terrain,record,materialDetail);shader.setUniform('u_layerOpacity',visible?1:0);shader.setUniform('u_cameraRadius',cameraRadius);return shader;},warmup,excludeHouse);

@@ -70,7 +70,7 @@ export function createRenderer({canvas,host,credits}) {
   let detail,viewDetail,viewShown=false,flightControlled=false,detailEnabled=false,detailGeneration=0,detailError='',disposed=false;
   let detailSurface=false,detailTerrain;
   let flightRadius=800;
-  let houseAppearance={lights:1,ambient:1,walls:'#a6a194'};
+  let houseAppearance={lights:1,ambient:1,walls:'#e9e7e2'};
   let occlusion,materialDetail=true;
   let walking=false;
   // Walk uses bare ground so baked tree canopies and roofs cannot lift the camera.

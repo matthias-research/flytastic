@@ -112,3 +112,26 @@ aside{top:calc(max(16px,env(safe-area-inset-top)) + 112px);left:max(16px,env(saf
 @media(pointer:coarse){.movement-mode label{min-height:40px}}
 @media(max-width:600px){#message{bottom:224px}}
 @media(max-width:600px) and (min-height:481px){#house-card{bottom:224px}}
+
+/* Keep attribution available in Ansicht > Über without covering the map. */
+#about-panel{margin-bottom:16px;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+#about-panel summary{cursor:pointer;min-height:44px;display:flex;align-items:center;gap:8px;font-size:14px}
+#about-panel summary::before{content:"▸";color:var(--accent)}
+#about-panel[open] summary::before{content:"▾"}
+#about-panel summary::marker{content:""}
+#about-panel summary::-webkit-details-marker{display:none}
+#about-panel a{color:inherit}
+#about-panel #renderer-credits,#about-panel #overlay-credits{position:static;max-width:100%;background:transparent;padding:0;margin:8px 0;text-shadow:none}
+#about-panel .cesium-credit-logoContainer,#about-panel .cesium-credit-textContainer{display:block}
+
+/* Only the flight controls use 50% transparent surfaces. */
+.flight-controls{background:rgb(37 36 41 / 50%);backdrop-filter:none}
+#flight-pad,#flight-height-pad,#flight-pitch-pad{background:rgb(54 49 62 / 50%)}
+.flight-controls-toolbar{display:flex;align-items:center;gap:4px;margin-bottom:5px}
+.flight-controls-toolbar .movement-mode{flex:1;min-width:0;margin:0}
+#flight-controls-toggle{display:flex;align-items:center;justify-content:center;gap:8px;flex:none;width:44px;height:44px;min-height:44px;padding:0;border:0;background:transparent}
+#flight-controls-toggle:hover{background:#ffffff22}
+#flight-controls-toggle svg{width:16px;height:16px;flex:none}
+.flight-controls.collapsed .flight-controls-toolbar{margin-bottom:0}
+.flight-controls.collapsed #flight-controls-toggle{width:auto;padding:0 8px}
+.flight-controls.collapsed #flight-controls-toggle svg{transform:rotate(180deg)}

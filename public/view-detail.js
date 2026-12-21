@@ -40,7 +40,7 @@ export function streamHierarchy(C,tileset,inRadius,clock=()=>performance.now()){
 }
 
 export function createViewDetail(C,viewer,{enabled=true,materialDetail=true}={}){
-  const entries=new Map(),roots=[],appearance={lights:1,ambient:1,walls:'#a6a194'};
+  const entries=new Map(),roots=[],appearance={lights:1,ambient:1,walls:'#e9e7e2'};
   const warmup=createDetailShaderWarmup(C,viewer);
   let disposed=false,visible=false,worker,busy,job=0,frameNumber=0,failures=0,completed=0,cached=0,error='',retryAt=0,radius=0;
   function shaderFor(kind,record){

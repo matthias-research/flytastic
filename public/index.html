@@ -27,12 +27,18 @@
   <button id="locate" aria-label="Mein Standort" title="Mein Standort"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 1v5m0 12v5M1 12h5m12 0h5"/></svg></button>
   <button id="view-menu" aria-expanded="false" aria-controls="view-options">Ansicht <span aria-hidden="true">⌄</span></button>
   <aside id="view-options" hidden>
+    <details id="about-panel">
+      <summary>Über Flytastic</summary>
+      <p>Flytastic · Swiss terrain explorer</p>
+      <p id="model-credit" class="model-credit"></p>
+      <div id="renderer-credits"></div>
+      <div id="overlay-credits" hidden><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors · ODbL</a><span id="flag-credits"> · <a href="/overlays/credits.html" target="_blank" rel="noopener noreferrer">Flag credits · © swisstopo</a></span></div>
+    </details>
     <p class="eyebrow">TAKE A DIFFERENT PERSPECTIVE</p>
     <h1>The Alps.<br>From above.</h1>
     <p class="intro" id="model-description">Explore the Flytastic landscape,<br>one mountain at a time.</p>
     <label for="model">Version</label>
     <select id="model"><option value="original">Original Flytastic</option><option value="swisstopo" selected>Swisstopo</option></select>
-    <p id="model-credit" class="model-credit"></p>
     <div id="swisstopo-settings" hidden>
       <details id="osm-panel" hidden>
         <summary>OpenStreetMap · Interlaken</summary>
@@ -68,7 +74,7 @@
         <input id="house-lights" type="range" min="0" max="300" step="1" value="100" disabled>
         <div class="speed-label"><label for="house-ambient">AMBIENT LIGHT</label><span id="house-ambient-value">100%</span></div>
         <input id="house-ambient" type="range" min="0" max="200" step="1" value="100" disabled>
-        <div class="house-color-row"><label for="house-walls">WALL COLOR</label><span id="house-walls-value">#a6a194</span><input id="house-walls" type="color" value="#a6a194" disabled></div>
+        <div class="house-color-row"><label for="house-walls">WALL COLOR</label><span id="house-walls-value">#e9e7e2</span><input id="house-walls" type="color" value="#e9e7e2" disabled></div>
         <button id="house-appearance-reset" type="button" disabled>Reset house appearance</button>
       </details>
     </div>
@@ -90,12 +96,16 @@
   </aside>
   <section id="house-card" hidden aria-label="Ausgewähltes Haus"><button id="house-dismiss" aria-label="Auswahl schliessen">×</button><strong>Ausgewähltes Haus</strong><p id="house-identity"></p><p id="house-geometry" role="status"></p><button id="house-texture" class="primary">Texturieren</button><div class="house-photo-actions"><button id="house-photo-add">Foto hinzufügen</button><button id="house-photo-capture">Foto aufnehmen</button><button id="house-photos">Fotos</button></div></section>
   <section class="telemetry" aria-label="Fluginformation"><span><strong id="mobile-height">—</strong><small>m ü. M.</small></span><span><strong id="mobile-speed">0</strong><small>km/h</small></span></section>
-  <section class="flight-controls" aria-label="Movement controls">
+  <section id="flight-controls" class="flight-controls" aria-label="Movement controls">
+    <div class="flight-controls-toolbar">
+      <button id="flight-controls-toggle" type="button" aria-expanded="true" aria-controls="movement-mode flight-controls-body" aria-label="Steuerung minimieren"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m3 5 5 5 5-5"/></svg><span id="flight-controls-label" hidden>Steuerung</span></button>
     <fieldset id="movement-mode" class="movement-mode" aria-label="Fortbewegung" disabled>
       <label><input id="fly-mode" type="radio" name="movement" value="fly" checked> Fliegen</label>
       <label><input id="walk-mode" type="radio" name="movement" value="walk"> Gehen</label>
       <span id="movement-height" title="Target height above ground"></span>
     </fieldset>
+    </div>
+    <div id="flight-controls-body">
     <div class="flight-panel-heading"><span>FLIGHT CONTROL</span><span id="flight-pitch-value">−2° pitch</span><span id="flight-speed">0 km/h</span></div>
     <div class="flight-joysticks">
       <div id="flight-pitch-pad" tabindex="0" role="slider" aria-label="Camera pitch" aria-orientation="vertical" aria-valuemin="-60" aria-valuemax="60" aria-valuenow="-2" aria-disabled="true">
@@ -109,11 +119,10 @@
       </div>
     </div>
     <div class="flight-panel-footer"><span id="flight-status">Paused · drag disk to fly</span><span id="flight-clearance">650 m target</span></div>
+    </div>
   </section>
   <div id="message" role="status">Opening the landscape…</div>
-  <div id="renderer-credits"></div>
   <canvas id="geographic-labels" aria-hidden="true"></canvas>
-  <div id="overlay-credits" hidden><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors · ODbL</a><span id="flag-credits"> · <a href="/overlays/credits.html" target="_blank" rel="noopener noreferrer">Flag credits · © swisstopo</a></span></div>
   <footer><div><span class="caption">POSITION · SWISS GRID</span><strong id="position">—</strong></div><div><span class="caption">ALTITUDE / SEA LEVEL</span><strong id="altitude">—</strong></div><div><span class="caption">HEADING</span><strong id="heading">—</strong></div><div class="render-info"><span class="caption" id="terrain-caption">ORIGINAL TERRAIN · WEBGL 2</span><strong id="stats">Initializing</strong></div></footer>
   <script type="module" src="/app.js"></script>
 </body>

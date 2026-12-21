@@ -92,7 +92,7 @@ try {
   assert.equal(await page.locator('#house-walls').inputValue(),'#336699');
   await useControl('#house-debug summary');await useControl('#house-appearance-reset','click');
   assert.equal(await page.locator('#house-lights-value').textContent(),'100%');
-  assert.equal(await page.locator('#house-walls').inputValue(),'#a6a194');
+  assert.equal(await page.locator('#house-walls').inputValue(),'#e9e7e2');
   assert.equal(errors.length,0,errors.join('\n'));
   report.errors=errors;report.detailRequests=requests.filter(isDetail).length;
   console.log('Near detail checks passed');

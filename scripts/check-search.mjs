@@ -13,15 +13,16 @@ async function ready(){
   await page.waitForFunction(()=>window.flytastic?.ready||window.flytastic?.error,null,{timeout:120000});
   assert.equal(await page.evaluate(()=>window.flytastic.error),'');
 }
-async function walkArrival(){
-  await page.waitForFunction(()=>window.flytastic.navigationMode==='walk'&&!window.flytastic.walkWaiting&&
-    Math.abs(window.flytastic.clearance-.030)<.0002,null,{timeout:50000});
+async function flightArrival(){
+  await page.waitForFunction(()=>window.flytastic.navigationMode==='flight'&&!window.flytastic.walking&&
+    window.flytastic.targetHeight===100&&window.flytastic.clearance>=.080,null,{timeout:50000});
   const state=await page.evaluate(()=>window.flytastic);
-  assert.ok(await page.locator('#walk-mode').isChecked());
+  assert.ok(await page.locator('#fly-mode').isChecked());
   assert.equal(state.flightActive,true);
-  assert.equal(state.speed,0);assert.equal(state.pitch,0);assert.equal(state.roll,0);
-  assert.equal(state.targetHeight,30);
-  assert.equal(await page.locator('#flight-height-pad').getAttribute('aria-valuenow'),'30');
+  assert.equal(state.speed,0);assert.equal(state.yaw,0);assert.equal(state.roll,0);
+  assert.ok(Number.isFinite(state.pitch)&&Math.abs(state.pitch)<=Math.PI/3);
+  assert.equal(state.targetHeight,100);
+  assert.equal(await page.locator('#flight-height-pad').getAttribute('aria-valuenow'),'100');
   return state;
 }
 async function checkFirstResult(){
@@ -41,7 +42,7 @@ try {
   function checkTown(state,name){
     const town=villages.find(p=>p.name===name);
     const [east,north]=wgsToSwiss(town.longitude,town.latitude);
-    assert.ok(Math.hypot(state.eye[0]*1000-east,state.eye[2]*1000+north)<.01,`Search lands at the ${name} town label`);
+    assert.ok(Math.hypot(state.eye[0]*1000-east,state.eye[2]*1000+north-1000)<.01,`Search arrives 1 km south of ${name}, facing its center`);
   }
   for(const model of models.filter(m=>m.available)) {
     await page.goto(`${base}/?model=${model.id}&winter=1&snowLine=1600`);await ready();
@@ -56,7 +57,7 @@ try {
     await page.screenshot({path:`.local/search-${model.id}.png`});
     await input.press('Enter');
     await page.waitForFunction(()=>document.getElementById('search-announcement').textContent.startsWith('At '),null,{timeout:90000});
-    const state=await walkArrival();
+    const state=await flightArrival();
     checkTown(state,'Bern');
     assert.equal(state.winter,true);assert.equal(state.snowLine,1600);
     assert.ok(new URL(page.url()).hash.includes('camera='));
@@ -70,9 +71,9 @@ try {
   await page.locator('#place-results li').first().filter({hasText:'Stäfa (ZH)'}).waitFor();
   await input.press('Enter');
   await page.waitForFunction(()=>document.getElementById('search-announcement').textContent==='At Stäfa (ZH)');
-  checkTown(await walkArrival(),'Stäfa');
+  checkTown(await flightArrival(),'Stäfa');
   await page.keyboard.press('Escape');
-  console.log('Stäfa municipality lands at the town label.');
+  console.log('Stäfa municipality arrives 1 km south, facing its center.');
   await page.route('**/SearchServer?**',async route=>{
     const q=new URL(route.request().url()).searchParams.get('searchText');
     if(q==='failure')return route.fulfill({status:503,body:'unavailable'});
@@ -105,8 +106,8 @@ try {
   await checkFirstResult();
   await page.locator('#place-results li').first().click();
   await page.waitForFunction(()=>document.getElementById('search-announcement').textContent==='At Bern',null,{timeout:90000});
-  const [east,north]=wgsToSwiss(7.4474,46.948),state=await walkArrival();
-  assert.ok(Math.hypot(state.eye[0]-east/1000,state.eye[2]+north/1000)<.000001);
+  const [east,north]=wgsToSwiss(7.4474,46.948),state=await flightArrival();
+  assert.ok(Math.hypot(state.eye[0]-east/1000,state.eye[2]+north/1000-1)<.000001);
   assert.deepEqual(errors,[]);
   console.log('Service failure, empty results, stale responses, safe labels, bounds, mobile layout and pointer selection passed.');
 }catch(error){

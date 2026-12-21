@@ -20,7 +20,7 @@ let detailSurface=params.get('detailSurface')==='1';
 let flightRadius=flightDetailRadius(params.get('detailRadius'));
 const housePercent=(key,max)=>params.has(key)&&Number.isFinite(+params.get(key))?clamp(Math.round(+params.get(key)),0,max):100;
 let houseAppearance={lights:housePercent('houseLights',300)/100,ambient:housePercent('houseAmbient',200)/100,
-  walls:/^#[0-9a-f]{6}$/i.test(params.get('houseWalls'))?params.get('houseWalls'):'#a6a194'};
+  walls:/^#[0-9a-f]{6}$/i.test(params.get('houseWalls'))?params.get('houseWalls'):'#e9e7e2'};
 let winter=params.get('winter')==='1';
 const savedSnowLine=params.get('snowLine');
 let snowLine=savedSnowLine!==null&&Number.isFinite(+savedSnowLine)?Math.round(clamp(+savedSnowLine,0,3500)/50)*50:1600;
@@ -30,7 +30,7 @@ const destinations={interlaken:[632,173,Math.PI,-.03],zermatt:[625,100,Math.PI,-
 const keys=new Set(),metrics=new FrameMetrics();
 let models,model,renderer,flight=null,resetting=true,resetId=0,failure='',notice='',noticeUntil=0;
 let placeSearch,mapNavigation,geographicLabels,navigationMode='map',cameraSaveTimer;
-const defaultWalkHeight=5,searchArrivalHeight=30;
+const defaultWalkHeight=5,searchArrivalHeight=100;
 let walking=false,walkSurface,walkTarget=defaultWalkHeight,flightTarget=650;
 let reportOsm;
 const creditLayers=new Set();
@@ -98,7 +98,7 @@ for(const [id,key] of [['house-lights','lights'],['house-ambient','ambient'],['h
   $(id).oninput=()=>{houseAppearance[key]=key==='walls'?$(id).value:+$(id).value/100;updateHouseAppearance();};
   $(id).onchange=()=>updateHouseAppearance(true);
 }
-$('house-appearance-reset').onclick=()=>{houseAppearance={lights:1,ambient:1,walls:'#a6a194'};updateHouseAppearance(true);};
+$('house-appearance-reset').onclick=()=>{houseAppearance={lights:1,ambient:1,walls:'#e9e7e2'};updateHouseAppearance(true);};
 $('ambient-occlusion').onchange=()=>{
   ambientOcclusion=$('ambient-occlusion').checked;renderer.setAmbientOcclusion(ambientOcclusion);
   const url=new URL(location.href);url.searchParams.set('ao',ambientOcclusion?'1':'0');history.replaceState(null,'',url);
@@ -132,6 +132,13 @@ const housePhotos=createHousePhotos({getSource:()=>selectedHouse,onCount:(source
 $('house-photo-add').onclick=housePhotos.add;$('house-photo-capture').onclick=housePhotos.capture;$('house-photos').onclick=housePhotos.open;
 const closeHouse=()=>{selectionGeneration++;selectedHouse=null;$('house-card').hidden=true;renderer?.highlightHouse?.(null);};
 $('house-dismiss').onclick=closeHouse;
+$('flight-controls-toggle').onclick=()=>{
+  const collapsed=$('flight-controls').classList.toggle('collapsed');
+  $('movement-mode').hidden=$('flight-controls-body').hidden=collapsed;
+  $('flight-controls-label').hidden=!collapsed;
+  $('flight-controls-toggle').setAttribute('aria-expanded',String(!collapsed));
+  $('flight-controls-toggle').setAttribute('aria-label',collapsed?'Steuerung anzeigen':'Steuerung minimieren');
+};
 $('view-menu').onclick=()=>{const open=$('view-options').hidden;$('view-options').hidden=!open;$('view-menu').setAttribute('aria-expanded',String(open));};
 $('reset-menu').onclick=()=>{closeHouse();reset();};
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('#view-options,#view-menu')){$('view-options').hidden=true;$('view-menu').setAttribute('aria-expanded','false');}});
@@ -245,10 +252,15 @@ async function reset(pose=null,place=null,isCurrent=()=>true) {
   let [x,y,yaw,pitch]=destinations[$('destination').value];
   if(place){x=place.east;y=place.north;yaw=state.yaw;pitch=0;}
   try {
+    const focusHeight=Number.isFinite(place?.focusNorth)?await renderer.prepare(x,place.focusNorth):undefined;
+    if(id!==resetId||!isCurrent())return false;
     const height=await renderer.prepare(pose?.eye?.[0]??x,-(pose?.eye?.[2]??-y));
     if(id!==resetId||!isCurrent())return false;
     if(place&&(!Number.isFinite(height)||height<=0))throw Error('No terrain is available for this place in the selected version.');
     const altitude=height+(place?place.arrivalHeight/1000:.65);
+    if(Number.isFinite(focusHeight)){
+      yaw=0;pitch=Math.atan2(focusHeight-altitude,place.focusNorth-y);
+    }
     state.eye=pose?.eye?[...pose.eye]:[x,altitude,-y];state.yaw=pose?.yaw??yaw;state.pitch=pose?.pitch??clamp(pitch,MIN_PITCH,MAX_PITCH);state.roll=pose?.roll??0;
     renderer.reset(state);failure='';
     if(!pose?.eye){const url=new URL(location.href);url.hash=place?cameraHash(camera()):'';history.replaceState(null,'',url);}
@@ -257,12 +269,17 @@ async function reset(pose=null,place=null,isCurrent=()=>true) {
   } catch(error){if(id===resetId&&isCurrent()){if(place)throw error;failure=`Terrain unavailable: ${error.message}. Reset view to retry.`;}return false;}
   finally{if(id===resetId){resetting=false;$('reset').disabled=false;$('movement-mode').disabled=$('fly').disabled=Boolean(failure);}}
 }
-async function navigatePlace(place,arrivalHeight,isCurrent) {
+async function navigatePlace(place,arrivalHeight,isCurrent,walk=true) {
   const [east,north]=wgsToSwiss(place.longitude,place.latitude);
   const target={...place,east:east/1000,north:north/1000,arrivalHeight};
   if(!cameraInBounds({eye:[target.east,1,-target.north]},model.bounds))throw Error(`This place is outside the selected map. ${modelId==='original'?'Try the Swisstopo version.':'Choose another place in Switzerland.'}`);
+  if(!walk){
+    target.focusNorth=target.north;
+    target.north=Math.max(model.bounds[1]+.05,target.north-1);
+  }
   if(!await reset(null,target,isCurrent))return false;
-  setMovementMode(true,arrivalHeight);
+  if(!walk)flightTarget=arrivalHeight;
+  setMovementMode(walk,arrivalHeight);
   return true;
 }
 function showInterlaken(){
@@ -370,7 +387,7 @@ async function boot() {
   geographicLabels=createGeographicLabels(renderer,visible=>overlayCredit('labels',visible));
   if(modelId==='swisstopo')updateHouseNumbers();
   if(modelId==='swisstopo')reportOsm=configureOsmControls(renderer,showInterlaken,visible=>overlayCredit('osm',visible));
-  placeSearch=configurePlaceSearch((place,isCurrent)=>navigatePlace(place,searchArrivalHeight,isCurrent),
+  placeSearch=configurePlaceSearch((place,isCurrent)=>navigatePlace(place,searchArrivalHeight,isCurrent,false),
     id=>geographicLabels?.villagesInMunicipality(id)??[]);
   $('place-search').disabled=false;
   mapNavigation=configureMapNavigation({element:surface,state,lockMousePan:rendererId==='cesium',
