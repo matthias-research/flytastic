@@ -8,7 +8,7 @@ import { wgsToSwiss } from './swiss-coordinates.js';
 import { configureMapNavigation } from './map-navigation.js';
 import { createGeographicLabels } from './geographic-labels.js';
 import {createHousePhotos} from './house-photos.js';
-import {flightDetailRadius} from './near-detail-policy.js';
+import {flightDetailRadius,treeDetailRadius} from './near-detail-policy.js';
 import {configureOsmControls} from './osm.js';
 
 const $=id=>document.getElementById(id),surface=$('viewport'),params=new URLSearchParams(location.search);
@@ -18,6 +18,7 @@ let nearDetail=params.get('detail')!=='0';
 let ambientOcclusion=params.get('ao')!=='0',materialDetail=params.get('materials')!=='0';
 let detailSurface=params.get('detailSurface')==='1';
 let flightRadius=flightDetailRadius(params.get('detailRadius'));
+let treeRadius=treeDetailRadius(params.get('treeRadius'));
 const housePercent=(key,max)=>params.has(key)&&Number.isFinite(+params.get(key))?clamp(Math.round(+params.get(key)),0,max):100;
 let houseAppearance={lights:housePercent('houseLights',300)/100,ambient:housePercent('houseAmbient',200)/100,
   walls:/^#[0-9a-f]{6}$/i.test(params.get('houseWalls'))?params.get('houseWalls'):'#e9e7e2'};
@@ -30,7 +31,7 @@ const destinations={interlaken:[632,173,Math.PI,-.03],zermatt:[625,100,Math.PI,-
 const keys=new Set(),metrics=new FrameMetrics();
 let models,model,renderer,flight=null,resetting=true,resetId=0,failure='',notice='',noticeUntil=0;
 let placeSearch,mapNavigation,geographicLabels,navigationMode='map',cameraSaveTimer;
-const defaultWalkHeight=5,searchArrivalHeight=100;
+const defaultWalkHeight=5,searchArrivalHeight=100,searchOffsetMeters=300;
 let walking=false,walkSurface,walkTarget=defaultWalkHeight,flightTarget=650;
 let reportOsm;
 const creditLayers=new Set();
@@ -77,8 +78,24 @@ houseNumbers.onchange=()=>{
   history.replaceState(null,'',url);
 };
 $('flight-radius').value=flightRadius;$('flight-radius-value').textContent=`${flightRadius} m`;$('flight-radius-settings').hidden=!nearDetail;
-$('flight-radius').oninput=()=>{flightRadius=flightDetailRadius($('flight-radius').value);$('flight-radius-value').textContent=`${flightRadius} m`;renderer?.setFlightRadius?.(flightRadius);};
+$('flight-radius').oninput=()=>{flightRadius=flightDetailRadius($('flight-radius').value);$('flight-radius-value').textContent=`${flightRadius} m`;renderer?.setFlightRadius?.(flightRadius);updateTreeRadiusNote();};
 $('flight-radius').onchange=()=>{const url=new URL(location.href);url.searchParams.set('detailRadius',flightRadius);history.replaceState(null,'',url);};
+function updateTreeRadiusNote(){
+  const note=$('tree-radius-note');
+  note.hidden=treeRadius<=flightRadius;
+  note.textContent=note.hidden?'':`Beim Gehen und im gesteuerten Flug begrenzt der Szenenradius die Sichtweite auf ${flightRadius} m.`;
+}
+const treeSlider=$('tree-radius');
+treeSlider.value=treeRadius;
+treeSlider.oninput=()=>{
+  treeRadius=treeDetailRadius(treeSlider.value);
+  $('tree-radius-value').textContent=`${treeRadius} m`;
+  treeSlider.setAttribute('aria-valuetext',`${treeRadius} m`);
+  updateTreeRadiusNote();
+  renderer?.setTreeRadius?.(treeRadius);
+};
+treeSlider.oninput();
+treeSlider.onchange=()=>{const url=new URL(location.href);url.searchParams.set('treeRadius',treeRadius);history.replaceState(null,'',url);};
 $('ambient-occlusion').checked=ambientOcclusion;$('building-materials').checked=materialDetail;
 $('detail-surface').checked=detailSurface;$('detail-surface-label').hidden=$('detail-surface-note').hidden=!nearDetail;
 $('house-debug').hidden=!nearDetail;
@@ -275,7 +292,7 @@ async function navigatePlace(place,arrivalHeight,isCurrent,walk=true) {
   if(!cameraInBounds({eye:[target.east,1,-target.north]},model.bounds))throw Error(`This place is outside the selected map. ${modelId==='original'?'Try the Swisstopo version.':'Choose another place in Switzerland.'}`);
   if(!walk){
     target.focusNorth=target.north;
-    target.north=Math.max(model.bounds[1]+.05,target.north-1);
+    target.north=Math.max(model.bounds[1]+.05,target.north-searchOffsetMeters/1000);
   }
   if(!await reset(null,target,isCurrent))return false;
   if(!walk)flightTarget=arrivalHeight;
@@ -372,6 +389,7 @@ async function boot() {
   if(modelId==='swisstopo'){
     renderer.setAmbientOcclusion(ambientOcclusion);renderer.setMaterialDetail(materialDetail);
     renderer.setFlightRadius(flightRadius);$('flight-radius').disabled=false;
+    renderer.setTreeRadius(treeRadius);treeSlider.disabled=params.get('treeDetail')==='0';
     $('ambient-occlusion').disabled=!renderer.ambientOcclusion.supported;
     $('ambient-occlusion').checked=renderer.ambientOcclusion.enabled;
     $('building-materials').disabled=false;

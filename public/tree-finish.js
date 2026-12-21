@@ -1,6 +1,20 @@
-// Both the original source and replacement primitives call this exact material.
-// Coordinates are the undisplaced, Y-up source tree coordinates, not world space.
+// Complementary opaque coverage for scenery and instanced tree transitions.
+export const COVERAGE_GLSL = `
+float coverageThreshold(){
+  vec2 p=mod(floor(gl_FragCoord.xy),4.0);
+  vec2 bits=vec2(mod(p.x+p.y,2.0),mod(floor(p.x*.5)+floor(p.y*.5),2.0));
+  return (bits.x*8.0+mod(p.y,2.0)*4.0+bits.y*2.0+floor(p.y*.5)+0.5)/16.0;
+}`;
+
+// Coordinates are the undisplaced, Y-up source tree coordinates.
 export const TREE_FINISH_GLSL = `
+// Sampled woodland colors never reach blue 240. During a crossfade the
+// batch texture holds 6:6:4 RGB and the replacement's 4-bit pixel coverage.
+vec3 sourceTreeColor(vec3 tint){
+  vec3 bytes=floor(tint*255.0+0.5);
+  float blue=mod(bytes.r,4.0)*4.0+mod(bytes.g,4.0);
+  return vec3(floor(bytes.rg/4.0)/63.0,blue/15.0);
+}
 float treeHash(vec3 p) {return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
 float treePatch(vec3 p) {
   vec3 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);

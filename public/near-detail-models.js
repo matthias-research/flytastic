@@ -40,22 +40,38 @@ export function absoluteTreeModels(buffer,url) {
   return rewrite(0,buffer.byteLength).buffer;
 }
 
-export function treeSamples(buffer,frame) {
+function readTrees(buffer,frame,instances) {
   return tileParts(buffer).map(part=>{
     if(part.magic!=='i3dm')throw Error('Expected instanced trees');
     const {table,view,binary,offset}=part,n=table.INSTANCES_LENGTH;
     if(!Number.isInteger(n)||n>DETAIL.maxFeatures||!table.POSITION)throw Error('Unsupported tree instances');
     const points=new Array(n),rtc=table.RTC_CENTER||[0,0,0];
+    // Only replace the known swisstopo orientation and uniform-scale layout.
+    if(instances&&(!table.SCALE||table.SCALE_NON_UNIFORM||!table.NORMAL_RIGHT||!table.NORMAL_UP))return null;
+    const transforms=instances?new Float64Array(n*10):null;
     for(let i=0;i<n;i++) {
       const p=binary-offset+table.POSITION.byteOffset+i*12,position=[0,1,2].map(j=>view.getFloat32(p+j*4,true)+rtc[j]);
       let id=i;
       if(table.BATCH_ID){const size={UNSIGNED_BYTE:1,UNSIGNED_SHORT:2,UNSIGNED_INT:4}[table.BATCH_ID.componentType||'UNSIGNED_SHORT'];if(!size)throw Error('Invalid instance IDs');id=view[`getUint${size*8}`](binary-offset+table.BATCH_ID.byteOffset+i*size,true);}
       if(id>=n||points[id])throw Error('Invalid instance IDs');
-      const point=geographic(transform(frame,position));points[id]=[{point,weight:1}];
+      const world=transform(frame,position);
+      if(!instances){points[id]=[{point:geographic(world),weight:1}];continue;}
+      points[id]=true;
+      const at=id*10;
+      transforms.set(world,at);
+      transforms[at+3]=view.getFloat32(binary-offset+table.SCALE.byteOffset+i*4,true);
+      for(const [axis,start] of [[table.NORMAL_RIGHT,4],[table.NORMAL_UP,7]]){
+        const p=binary-offset+axis.byteOffset+i*12;
+        const x=view.getFloat32(p,true),y=view.getFloat32(p+4,true),z=view.getFloat32(p+8,true);
+        for(let j=0;j<3;j++)transforms[at+start+j]=frame[j]*x+frame[j+4]*y+frame[j+8]*z;
+      }
     }
-    return points;
+    return transforms||points;
   });
 }
+
+export const treeSamples=(buffer,frame)=>readTrees(buffer,frame,false);
+export const treeTransforms=(buffer,frame)=>readTrees(buffer,frame,true);
 
 function nodeMatrix(node) {
   if(node.matrix)return node.matrix;

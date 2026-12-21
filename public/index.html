@@ -62,6 +62,9 @@
         <div class="speed-label"><label for="flight-radius">FLIGHT SCENERY RADIUS</label><span id="flight-radius-value">800 m</span></div>
         <input id="flight-radius" type="range" min="200" max="5000" step="100" value="800" aria-label="House and tree radius from the camera during flight, in metres" disabled>
         <p class="model-credit">Während des Flugs begrenzt; bei losgelassener Steuerung ohne Radiuslimit.</p>
+        <div class="speed-label"><label for="tree-radius">Baumdetails · Stufe 2</label><span id="tree-radius-value">100 m</span></div>
+        <input id="tree-radius" type="range" min="100" max="1000" step="10" value="100" aria-describedby="tree-radius-note" disabled>
+        <p class="model-credit" id="tree-radius-note" hidden></p>
       </div>
       <label class="checkbox-label"><input id="ambient-occlusion" type="checkbox" checked disabled> Ambient occlusion</label>
       <label class="checkbox-label"><input id="building-materials" type="checkbox" checked disabled> Material grain</label>

@@ -1,6 +1,6 @@
 import {houseColorUniforms,houseColorFragment} from './house-colors.js';
 import {buildingNoiseTexture,BUILDING_FINISH_GLSL,BUILDING_LIGHTING_GLSL} from './building-appearance.js';
-import {TREE_FINISH_GLSL,treeTextureDefine} from './tree-finish.js';
+import {COVERAGE_GLSL,TREE_FINISH_GLSL,treeTextureDefine} from './tree-finish.js';
 import {DETAIL,TILE_DETAIL,detailNear,regionDistance} from './near-detail-policy.js';
 import {createDetailShaderWarmup} from './near-detail-shaders.js';
 import {createHouseTextures} from './house-textures.js';
@@ -38,6 +38,7 @@ export function createSceneryShader(C,kind,appearance,terrain,houseRecord,materi
         ...Object.fromEntries(Array.from({length:TILE_DETAIL.maxGroups*4},(_,i)=>[`u_tile${i}`,{type:C.UniformType.VEC4,value:clips.rectangles[i]||emptyCell(C)}])),
       }:{})},
     fragmentShaderText:`
+      ${COVERAGE_GLSL}
       ${kind!=='trees'?BUILDING_FINISH_GLSL+BUILDING_LIGHTING_GLSL:treeTextureDefine()+TREE_FINISH_GLSL}
       ${terrain?'bool inDetailTile(vec2 p,vec4 r){return p.x>=r.x&&p.y>=r.y&&p.x<=r.z&&p.y<=r.w;}':''}
       void fragmentMain(FragmentInput fsInput,inout czm_modelMaterial material) {
@@ -48,8 +49,7 @@ export function createSceneryShader(C,kind,appearance,terrain,houseRecord,materi
         if(!(${Array.from({length:TILE_DETAIL.maxGroups*4},(_,i)=>`inDetailTile(tilePoint,u_tile${i})`).join('||')}))discard;`:''}
         float coverage=u_layerOpacity*u_ready*min(u_age/0.45,1.0)*${terrain||viewMode?'1.0':`(1.0-smoothstep(${DETAIL.fadeStart}.0,${DETAIL.fadeEnd}.0,length(fsInput.attributes.positionEC)))`};
         // Opaque screen-door transition retains depth and avoids transparency sorting.
-        vec2 p=mod(floor(gl_FragCoord.xy),4.0);
-        float threshold=(mod(p.x,2.0)*8.0+mod(p.y,2.0)*4.0+floor(p.x/2.0)*2.0+floor(p.y/2.0)+0.5)/16.0;
+        float threshold=coverageThreshold();
         if(coverage<threshold)discard;
         vec3 tint=vec3(1.0);
         #ifdef HAS_SELECTED_FEATURE_ID
@@ -74,7 +74,11 @@ export function createSceneryShader(C,kind,appearance,terrain,houseRecord,materi
           finish=abs(local.z)<0.3?facadeFinish(surfacePosition,local,distanceToEye):roofFinish(surfacePosition.xy,distanceToEye);
           ${kind==='textured'?'finish=mix(1.0,finish,untextured);':''}
         }`:
-        'color=treeFinish(color,v_treeReference,fsInput.attributes.normalEC,fsInput.attributes.positionEC);float shade=1.0;'}
+        `if(color.b>239.5/255.0&&color.b<1.0){
+          if(threshold<(color.b*255.0-239.0)/16.0)discard;
+          color=sourceTreeColor(color);
+        }
+        color=treeFinish(color,v_treeReference,fsInput.attributes.normalEC,fsInput.attributes.positionEC);float shade=1.0;`}
         // HIGHLIGHT preserves the source red/yellow roof classification above.
         // Undo Cesium's later feature multiplication (same pinned adapter as SwissExplorer).
         ${kind==='textured'?'material.diffuse=color*shade*finish;':kind==='houses'?`#ifdef HDR

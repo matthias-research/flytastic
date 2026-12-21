@@ -43,6 +43,14 @@ export function createViewDetail(C,viewer,{enabled=true,materialDetail=true}={})
   const entries=new Map(),roots=[],appearance={lights:1,ambient:1,walls:'#e9e7e2'};
   const warmup=createDetailShaderWarmup(C,viewer);
   let disposed=false,visible=false,worker,busy,job=0,frameNumber=0,failures=0,completed=0,cached=0,error='',retryAt=0,radius=0;
+  // A missing optional module must not prevent either source tileset loading.
+  let treeDetail,requestTrees=new URLSearchParams(globalThis.location?.search).get('treeDetail')!=='0';
+  if(requestTrees)import('./tree-detail.js').then(({createTreeDetail})=>{
+    if(!disposed)treeDetail=createTreeDetail(C,viewer,warmup);
+  }).catch(error=>{
+    requestTrees=false;
+    console.warn('Keeping source trees:',error.message);
+  });
   function shaderFor(kind,record){
     const shader=createSceneryShader(C,kind,appearance,undefined,record,materialDetail,true);
     shader.setUniform('u_ready',1);shader.setUniform('u_age',1);shader.setUniform('u_layerOpacity',visible?1:0);shader.setUniform('u_cameraRadius',radius);return shader;
@@ -66,6 +74,7 @@ export function createViewDetail(C,viewer,{enabled=true,materialDetail=true}={})
           failures++;entry.loading=false;entry.retryAt=performance.now()+30000;
           console.warn('Scenery hidden until sampled colors are available:',data.error||'Feature/color mismatch');return;
         }
+        if(data.trees?.some(Boolean)){entry.trees=data.trees;entry.treeColors=data.colors.map(rgb=>Uint8Array.from(rgb));}
         entry.colors=data.colors;entry.part=0;entry.feature=0;completed++;if(data.cached)cached++;
       };
       worker.onerror=()=>{failures++;worker?.terminate();worker=undefined;if(busy)busy.loading=false;busy=undefined;retryAt=performance.now()+30000;};
@@ -98,7 +107,11 @@ export function createViewDetail(C,viewer,{enabled=true,materialDetail=true}={})
         if(!entry.detachModels.length)entry.gpuReady=true;
       });
       root.removeUnload=tileset.tileUnload.addEventListener(drop);
-      root.removeVisible=tileset.tileVisible.addEventListener(tile=>{const entry=entries.get(tile);if(entry)entry.visibleFrame=frameNumber;});
+      root.removeVisible=tileset.tileVisible.addEventListener(tile=>{
+        const entry=entries.get(tile);if(!entry)return;
+        entry.visibleFrame=frameNumber;
+        if(entry.trees)treeDetail?.visible(entry);
+      });
       root.removeFailure=tileset.tileFailed.addEventListener(e=>{failures++;console.warn('Scenery tile unavailable:',e.message);});
       viewer.scene.primitives.add(tileset);
     }catch(e){if(!disposed){error=e.message;failures++;}}
@@ -140,10 +153,11 @@ export function createViewDetail(C,viewer,{enabled=true,materialDetail=true}={})
       }
       return custom;
     },
-    frame(){
+    frame(now=performance.now(),walking=false,treeRadius=100){
       if(disposed)return;warmup.frame();frameNumber++;
       const height=viewer.camera.positionCartographic.height;
       for(const root of roots)if(root.tileset){root.tileset.show=enabled&&height<(root.kind==='houses'?30000:15000);root.beginFrame();}
+      treeDetail?.begin(entries,frameNumber,now,walking,enabled&&visible,treeRadius,radius);
       if(!enabled)return;
       startWorker();const deadline=performance.now()+1;let count=0;
       for(const entry of entries.values()){
@@ -161,7 +175,8 @@ export function createViewDetail(C,viewer,{enabled=true,materialDetail=true}={})
       if(worker&&!busy){
         const next=[...entries].filter(([tile,e])=>inRadius(tile)&&!e.dead&&!e.loading&&!e.colors&&!e.ready&&!(e.retryAt>performance.now())&&e.visibleFrame>=frameNumber-2)
           .sort((a,b)=>C.Cartesian3.distance(viewer.camera.positionWC,a[0].boundingSphere.center)-C.Cartesian3.distance(viewer.camera.positionWC,b[0].boundingSphere.center))[0]?.[1];
-        if(next){busy=next;next.loading=true;next.id=++job;worker.postMessage({type:'prepare',id:next.id,tile:next.tile,colorsOnly:true});}
+        if(next){busy=next;next.loading=true;next.id=++job;worker.postMessage({type:'prepare',id:next.id,tile:next.tile,colorsOnly:true,
+          treeDetail:requestTrees&&next.tile.kind==='trees'});}
       }
     },
     get ready(){return enabled&&roots.length===2&&roots.every(r=>r.tileset)&&[...entries].some(([tile,e])=>inRadius(tile)&&e.ready&&e.gpuReady&&e.visibleFrame>=frameNumber-2);},
@@ -170,6 +185,8 @@ export function createViewDetail(C,viewer,{enabled=true,materialDetail=true}={})
       const farthestVisibleMeters=Math.max(0,...visibleEntries.map(([tile])=>Math.max(0,C.Cartesian3.distance(viewer.camera.positionWC,tile.boundingSphere.center)-tile.boundingSphere.radius)));
       return {enabled:true,active:enabled&&roots.some(r=>r.tileset?.show),visible,mode:radius?'flight':'view',radius:radius||null,farthestVisibleMeters,memoryBytes:roots.reduce((n,r)=>n+(r.tileset?.totalMemoryUsageInBytes||0),0),residentTiles:entries.size,readyTiles:shown.length,
         houses:shown.filter(e=>e.tile.kind==='houses').length,trees:shown.filter(e=>e.tile.kind==='trees').length,
+        treeDetail:treeDetail?.status,farthestDetailedTreeMeters:treeDetail?.farthestMeters,
+        farthestIntermediateTreeMeters:treeDetail?.farthestIntermediateMeters,
         customHouses:[...entries.values()].reduce((n,e)=>n+e.customModels.filter(m=>m.ready).length,0),
         pendingColorTiles:[...entries.values()].filter(e=>!e.ready).length,
         selectedTiles:shown.length,preparing:Boolean(busy)||[...entries.values()].some(e=>!e.ready&&e.visibleFrame>=frameNumber-2)||roots.some(r=>!r.tileset?.tilesLoaded),stage:'streaming visible scenery',completed,cached,failures,error,shaders:warmup.status,houseAppearance:{...appearance}};
@@ -177,7 +194,7 @@ export function createViewDetail(C,viewer,{enabled=true,materialDetail=true}={})
     dispose(){
       if(disposed)return;disposed=true;worker?.terminate();worker=undefined;
       for(const tile of [...entries.keys()])drop(tile);
-      textures.dispose();warmup.dispose();
+      treeDetail?.dispose();textures.dispose();warmup.dispose();
       for(const root of roots){root.removeLoad?.();root.removeUnload?.();root.removeVisible?.();root.removeFailure?.();if(root.tileset&&!root.tileset.isDestroyed())viewer.scene.primitives.remove(root.tileset);if(!root.shader.isDestroyed())root.shader.destroy();if(!root.ibl.isDestroyed())root.ibl.destroy();}
     },
   };

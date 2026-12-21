@@ -42,7 +42,7 @@ try {
   function checkTown(state,name){
     const town=villages.find(p=>p.name===name);
     const [east,north]=wgsToSwiss(town.longitude,town.latitude);
-    assert.ok(Math.hypot(state.eye[0]*1000-east,state.eye[2]*1000+north-1000)<.01,`Search arrives 1 km south of ${name}, facing its center`);
+    assert.ok(Math.hypot(state.eye[0]*1000-east,state.eye[2]*1000+north-300)<.01,`Search arrives 300 m south of ${name}, facing its center`);
   }
   for(const model of models.filter(m=>m.available)) {
     await page.goto(`${base}/?model=${model.id}&winter=1&snowLine=1600`);await ready();
@@ -73,7 +73,7 @@ try {
   await page.waitForFunction(()=>document.getElementById('search-announcement').textContent==='At Stäfa (ZH)');
   checkTown(await flightArrival(),'Stäfa');
   await page.keyboard.press('Escape');
-  console.log('Stäfa municipality arrives 1 km south, facing its center.');
+  console.log('Stäfa municipality arrives 300 m south, facing its center.');
   await page.route('**/SearchServer?**',async route=>{
     const q=new URL(route.request().url()).searchParams.get('searchText');
     if(q==='failure')return route.fulfill({status:503,body:'unavailable'});
@@ -107,7 +107,7 @@ try {
   await page.locator('#place-results li').first().click();
   await page.waitForFunction(()=>document.getElementById('search-announcement').textContent==='At Bern',null,{timeout:90000});
   const [east,north]=wgsToSwiss(7.4474,46.948),state=await flightArrival();
-  assert.ok(Math.hypot(state.eye[0]-east/1000,state.eye[2]+north/1000-1)<.000001);
+  assert.ok(Math.hypot(state.eye[0]-east/1000,state.eye[2]+north/1000-.3)<.000001);
   assert.deepEqual(errors,[]);
   console.log('Service failure, empty results, stale responses, safe labels, bounds, mobile layout and pointer selection passed.');
 }catch(error){

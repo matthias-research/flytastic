@@ -27,7 +27,7 @@ files.set('/tile-detail-terrain.js','tile-detail-terrain.js');
 files.set('/walk-surface.js','walk-surface.js');
 for(const name of ['renderers/label-visibility.js','label-worker.js','label-terrain.js'])files.set('/'+name,name);
 files.set('/view-detail.js','view-detail.js');
-files.set('/tree-finish.js','tree-finish.js');
+for(const name of ['tree-finish.js','tree-detail.js','tree-draw.js','tree-geometry.js','tree-mesh-worker.js'])files.set(`/${name}`,name);
 files.set('/house-numbers.js','house-numbers.js');
 files.set('/house-numbers/manifest.json','house-numbers/manifest.json');
 files.set('/place-search.js','place-search.js');

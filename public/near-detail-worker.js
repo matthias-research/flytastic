@@ -1,5 +1,5 @@
 import {DETAIL,completeTileCoverage,regionDistance,regionInView,regionsOverlap,identity,multiply} from './near-detail-policy.js';
-import {treeSamples,buildingSamples,absoluteTreeModels,resolveBuildingSource} from './near-detail-models.js';
+import {treeSamples,treeTransforms,buildingSamples,absoluteTreeModels,resolveBuildingSource} from './near-detail-models.js';
 import {PHOTO_URL,PHOTO_LEVEL,photoPixel,canopyColor,treePhotoColor} from './tree-photo-colors.js';
 import {loadVendorModule} from './vendor-modules.js';
 
@@ -169,7 +169,14 @@ self.onmessage=async({data})=>{
       self.postMessage({type:'progress',stage:`preparing ${data.tile.kind}`});
       let buffer=await response(data.tile.url,controller.signal,data.colorsOnly?16*1024*1024:DETAIL.maxBytes);
       const {colors,cached}=await colorsFor(data.tile,buffer,controller.signal);
-      if(data.colorsOnly){if(!controller.signal.aborted)self.postMessage({type:'prepared',id:data.id,colors,cached});return;}
+      if(data.colorsOnly){
+        let trees;
+        if(data.treeDetail){
+          try{trees=treeTransforms(buffer,data.tile.frame);}catch{/* Keep the original tile. */}
+        }
+        if(!controller.signal.aborted)self.postMessage({type:'prepared',id:data.id,colors,cached,trees},trees?.filter(Boolean).map(a=>a.buffer)??[]);
+        return;
+      }
       if(data.tile.kind==='trees')buffer=absoluteTreeModels(buffer,data.tile.url);
       if(!controller.signal.aborted)self.postMessage({type:'prepared',id:data.id,colors,cached,buffer},[buffer]);
     } catch(error){if(!controller.signal.aborted)self.postMessage({type:'prepared',id:data.id,error:String(error.message||error)});}

@@ -18,6 +18,7 @@
     "test:osm": "node scripts/check-osm.mjs",
     "test:house-numbers": "node scripts/check-house-numbers.mjs",
     "test:walk": "node scripts/check-walk.mjs",
+    "test:trees": "node scripts/check-tree-detail.mjs",
     "test:house-textures": "node scripts/check-house-textures.mjs",
     "test:house-colors": "node scripts/check-house-colors.mjs",
     "test:house-photos": "node scripts/check-house-photos.mjs",

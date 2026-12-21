@@ -69,7 +69,7 @@ export function createRenderer({canvas,host,credits}) {
   let snowMaterial,osm,houseNumbers,labelVisibility,walkLabels;
   let detail,viewDetail,viewShown=false,flightControlled=false,detailEnabled=false,detailGeneration=0,detailError='',disposed=false;
   let detailSurface=false,detailTerrain;
-  let flightRadius=800;
+  let flightRadius=800,treeRadius=100;
   let houseAppearance={lights:1,ambient:1,walls:'#e9e7e2'};
   let occlusion,materialDetail=true;
   let walking=false;
@@ -200,6 +200,7 @@ export function createRenderer({canvas,host,credits}) {
       flightControlled=Boolean(value);walking=walk;applyTerrain();
     },
     setFlightRadius(value){flightRadius=flightDetailRadius(value);detail?.setRadius(flightRadius);viewDetail?.setRadius(flightControlled?flightRadius:0);},
+    setTreeRadius(value){treeRadius=value;},
     setHouseAppearance(settings) {houseAppearance={...houseAppearance,...settings};detail?.setHouseAppearance(houseAppearance);viewDetail?.setHouseAppearance(houseAppearance);},
     setMaterialDetail(enabled){materialDetail=Boolean(enabled);detail?.setMaterialDetail(materialDetail);viewDetail?.setMaterialDetail(materialDetail);},
     setAmbientOcclusion(enabled){occlusion?.setEnabled(enabled);},
@@ -255,7 +256,7 @@ export function createRenderer({canvas,host,credits}) {
       if(detail)try{
         detailTerrain?.frame(now);if(detailSurface)detail.frame(now);
         viewDetail?.setRadius(flightControlled||state.walking?flightRadius:0);
-        viewDetail?.setEnabled(!flightControlled||!detailSurface);viewDetail?.frame(now);
+        viewDetail?.setEnabled(!flightControlled||!detailSurface);viewDetail?.frame(now,state.walking,treeRadius);
         const showView=(!flightControlled||!detailSurface)&&Boolean(viewDetail?.ready);
         if(showView!==viewShown){viewShown=showView;detail.setVisible(!showView);viewDetail?.setVisible(showView);}
       }catch(e){detailError=e.message;detail.dispose();detail=undefined;viewDetail?.dispose();viewDetail=undefined;viewShown=false;detailTerrain?.dispose();detailTerrain=undefined;}

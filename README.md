@@ -230,6 +230,40 @@ revisioned official building and vegetation geometry as SwissExplorer. Untouched
 houses retain their sampled roof and neutral wall colors; selection outlines and
 community photo textures are added by the texturing workflow.
 
+In Walk and the default Fly view, nearby trees use four procedural broadleaf
+and conifer variants. They inherit swisstopo's position, rotation, scale and
+sampled canopy color. The variant is a stable visual choice based on location.
+It does not identify the real species. Level 2 extends all the way to the
+trunk, with 1,420 triangles per broadleaf tree and 1,948 per conifer.
+Under **Ansicht → Baumdetails · Stufe 2**, set its range from 100 to 1000 m
+in 10 m steps. The default is 100 m. The URL saves it as `treeRadius`.
+
+At the default setting Level 2 blends into lighter trees between 75 and
+100 m. The lighter meshes group foliage along the same main limbs and use
+212 triangles per broadleaf tree and 222 per conifer. They extend to 1500 m,
+blending into the original swisstopo trees over the last 10% of that range.
+During walking and active flight **Flight scenery radius** also limits the
+range (800 m by default). Set it to 1500 m or more for full coverage.
+Add `treeDetail=0` to compare with the originals.
+
+The mesh worker builds shared geometry and a foliage cutout on first approach.
+The renderer uploads one resource per frame, then draws instanced batches.
+The renderer checks each tree against the camera view. Each 100 m band has
+its own budget so nearby woods cannot use up the entire range. Each band
+can replace 480 trees in Walk, 192 during active flight and 768 when viewing
+the map. Up to one third of those can use Level 2. In dense areas, smaller
+trees may keep the original meshes. Active flight keeps the originals without parallel
+shader compilation and pauses replacements for five seconds after three
+consecutive frames over 34 ms. Active flight with the optional raised-surface
+terrain also keeps the original trees. Tree detail has no effect on movement.
+
+`npm run test:trees` compares two 10-second flights in Chrome, captures Walk
+screenshots and checks toggling the layer. Results go to `.local/tree-detail/`.
+The flight test uses a 1500 m scenery radius. Set `TREE_SCENERY_RADIUS=800`
+for the viewer default, `TREE_RADIUS=1000` for maximum Level 2 range,
+`TREE_FOREST=1` for the denser hillside route in `.local/tree-forest/`
+or `TREE_COLD=1` to start flight as soon as the first tree tile appears.
+
 Detail enters below 450 m above local ground and leaves above 650 m. In the
 default ground-only mode, only source leaf tiles within 800 m are considered;
 visible detail fades between 500–750 m from the camera. Up to 12 house tiles and
@@ -268,8 +302,7 @@ area-weighted samples inside the largest roof triangles, rejecting brightness
 outliers. Walls use a neutral color because aerial imagery cannot reliably
 capture facades. Trees reuse SwissExplorer's canopy sampling and woodland color
 constraints. The shapes remain opaque, with a short ordered-pixel transition;
-colors are ready before geometry is revealed. There are no extra surface
-texture maps. Photo colors use zoom 17, while the existing terrain imagery
+colors are ready before geometry is revealed. Photo colors use zoom 17, while the existing terrain imagery
 retains zoom 16; acquisition differences, shadows and silhouettes can still
 produce visible transitions.
 
@@ -432,9 +465,10 @@ and the flight benchmark.
 
 Use **Where in Switzerland?** to search for towns, summits and street addresses
 through geo.admin.ch, using the search interface from Swiss Explorer. Select a
-result with the mouse or arrow keys and Enter. Both search and **Mein Standort**
-place you at the destination in **Gehen**, standing still and looking straight
-ahead. Search starts you 30 m above ground. **Mein Standort** and manual entry
+result with the mouse or arrow keys and Enter. Search starts you in **Fliegen**
+300 m south of the destination, 100 m above ground and facing the selected
+place. Near the southern map edge the offset is shortened to stay in bounds.
+**Mein Standort** places you at your location in **Gehen**. It and manual entry
 into **Gehen** start at 5 m. Swisstopo raises the camera as needed to clear
 roofs. For municipalities, search prefers the matching town label
 within the municipality's bounds. If none is available, it uses a matching
