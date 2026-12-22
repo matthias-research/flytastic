@@ -1,0 +1,10 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test checks/*.mjs"
+  },
+  "devDependencies": {
+    "xatlas-wasm": "0.2.0"
+  }
+}

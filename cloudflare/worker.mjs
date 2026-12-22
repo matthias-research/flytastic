@@ -14,8 +14,8 @@ export class TextureStore extends DurableObject {
   constructor(ctx,env) {
     super(ctx,env);this.ctx=ctx;this.env=env;
     this.handler=createHouseStoreCore('/textures',{
-      storage:createCloudStorage(ctx.storage,env.DATA),ownerKey:env.OWNER_KEY,
-      publicOrigin:env.PUBLIC_ORIGIN,clientPreparation:true,
+      storage:createCloudStorage(ctx.storage),ownerKey:env.OWNER_KEY,
+      publicOrigin:env.PUBLIC_ORIGIN,
     });
   }
   async rate(key,maximum,seconds) {
@@ -32,9 +32,9 @@ export class TextureStore extends DurableObject {
     if(remaining)await this.ctx.storage.setAlarm(Date.now()+3600000);
   }
   async fetch(request) {
-    const url=new URL(request.url),route=url.pathname.slice('/api/house-textures'.length);
+    const url=new URL(request.url),route=url.pathname.slice('/api/house-appearance'.length);
     const secret=this.env.SESSION_SECRET;
-    if(!secret||!this.env.OWNER_KEY)return json({error:'Texture service is not configured.'},503);
+    if(!secret||!this.env.OWNER_KEY)return json({error:'House editor is not configured.'},503);
     const ownerSession=readToken(request,ownerCookie,'owner',secret),user=ownerSession?owner:null;
     let guest=readToken(request,guestCookie,'guest',secret);
     if(!['GET','HEAD'].includes(request.method)) {
@@ -50,30 +50,9 @@ export class TextureStore extends DurableObject {
         return json({user:owner},200,{'Set-Cookie':cookie(ownerCookie,issueToken('owner',secret))});
       }
       if(route==='/logout')return json({},200,{'Set-Cookie':cookie(ownerCookie,'',0)});
-      if(route==='/owner/import') {
-        if(!user)return json({error:'Owner access is required.'},403);
-        if(await this.ctx.storage.get('imported')||Object.keys(JSON.parse(await this.ctx.storage.get('file:index.json')||'{}')).length)return json({error:'Import is only allowed into an empty texture store.'},409);
-        const raw=await limitedText(request,2*1024*1024);if(raw instanceof Response)return raw;
-        let states;try{({states}=JSON.parse(raw));}catch{return json({error:'Invalid JSON.'},400);}
-        if(!Array.isArray(states)||states.length>100||states.some(state=>state.schema!==2||!/^[a-f0-9]{64}$/.test(state.id)||!state.source||!state.draft?.house?.compact||!state.rendered?.house?.compact||
-          ['draft','rendered'].some(slot=>!/^\/api\/house-textures\/assets\/[a-f0-9]{64}\.jpeg$/.test(state[slot].atlas))))return json({error:'Invalid texture import.'},400);
-        for(const state of states)for(const slot of ['draft','rendered'])if(!await this.env.DATA.head('textures/assets/'+state[slot].atlas.split('/').pop()))return json({error:'Upload all texture assets before importing records.'},409);
-        await this.ctx.storage.transaction(async tx=>{
-          const index={};
-          for(const state of states) {
-            await tx.put('file:'+state.id+'.json',JSON.stringify(state));
-            for(const slot of ['draft','rendered'])await tx.put('asset:'+state[slot].atlas.split('/').pop(),true);
-            index[state.id]={id:state.id,source:state.source,latest:state.sequence||state.draft.revision,published:state.rendered.revision,finalized:state.finalized,
-              pendingReview:!state.finalized||state.draft.revision!==state.rendered.revision,author:state.draft.author,date:state.draft.date};
-          }
-          await tx.put('file:index.json',JSON.stringify(index));await tx.put('imported',true);
-        });
-        return json({imported:states.length});
-      }
       if(!guest&&!user)return json({error:'Reload the editor to renew your contribution session.'},401);
-      const preparing=route==='/prepare',limit=preparing?30:60,window=preparing?600:3600;
-      if(!await this.rate((preparing?'prepare:':'write:')+ip,limit,window)||!await this.rate((preparing?'prepare:':'write:')+(guest?.id||ownerSession.id),limit,window))return json({error:'Contribution limit reached. Please try again later.'},429);
-      if(Number(request.headers.get('content-length')||0)>30*1024*1024)return json({error:'Save exceeds 30 MiB.'},413);
+      if(!await this.rate('write:'+ip,60,3600)||!await this.rate('write:'+(guest?.id||ownerSession.id),60,3600))return json({error:'Contribution limit reached. Please try again later.'},429);
+      if(Number(request.headers.get('content-length')||0)>64*1024)return json({error:'Save exceeds 64 KiB.'},413);
     }
     const response=await callHouseStore(this.handler,request,user);
     if(route==='/session'&&request.method==='GET'&&!guest)response.headers.append('Set-Cookie',cookie(guestCookie,issueToken('guest',secret,2592000),2592000));
@@ -93,9 +72,8 @@ export default {
   async fetch(request,env,ctx) {
     const url=new URL(request.url),pathname=url.pathname;
     try {
-      if(pathname==='/api/house-textures'||pathname.startsWith('/api/house-textures/')) {
-        const asset=/^\/api\/house-textures\/assets\/([a-f0-9]{64}\.jpeg)$/.exec(pathname);
-        if(asset&&['GET','HEAD'].includes(request.method))return objectResponse(env.DATA,'textures/assets/'+asset[1],request,'image/jpeg','public, max-age=31536000, immutable');
+      if(pathname==='/api/house-textures'||pathname.startsWith('/api/house-textures/'))return json({error:'Photo and texture editing has been retired.'},410);
+      if(pathname==='/api/house-appearance'||pathname.startsWith('/api/house-appearance/')) {
         const headers=new Headers(request.headers);headers.set('x-flytastic-ip',request.headers.get('CF-Connecting-IP')||'unknown');
         return env.TEXTURES.getByName('main').fetch(new Request(request,{headers}));
       }

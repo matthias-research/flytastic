@@ -52,12 +52,11 @@ try{
       if(!source)await new Promise(resolve=>setTimeout(resolve,300));
     }
     if(!source)throw Error('No streamed building could be picked');
-    const {extractBuilding}=await import('/house-building.js'),{prepareHouse,faceColorKey}=await import('/house-geometry.js'),{sourceKey}=await import('/house-source.js');
-    const extracted=await extractBuilding(source),house=prepareHouse(extracted.triangles,undefined,{pack:false});
-    const id=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(sourceKey(extracted.source))))].map(v=>v.toString(16).padStart(2,'0')).join('');
-    const colors=Object.fromEntries(house.faces.map(f=>[faceColorKey(house,f),'#bb4488']));
-    const response=await fetch('/api/house-textures/'+id+'/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source:extracted.source,colors,baseRevision:0})});
-    if(!response.ok)throw Error(JSON.stringify(await response.json()));return {id,faces:house.faces.length};
+    const {appearanceKey}=await import('/house-appearance.js');
+    const id=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(appearanceKey(source))))].map(v=>v.toString(16).padStart(2,'0')).join('');
+    const appearance={wallColor:'#bb4488'};
+    const response=await fetch('/api/house-appearance/'+id+'/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source,appearance,baseRevision:0})});
+    if(!response.ok)throw Error(JSON.stringify(await response.json()));return {id,appearance};
   });
   await page.reload();
   await page.waitForFunction(()=>{
@@ -66,7 +65,7 @@ try{
   },null,{timeout:90000});
   assert.equal(await page.evaluate(()=>window.flytastic.nearDetail.error),'','Scenery loads after reload');
   assert.equal(await page.locator('#flight-radius').inputValue(),'1600','Flight radius survives reload');
-  console.log('Saved face colors attach to streamed building:',JSON.stringify(saved));
+  console.log('Saved appearance settings attach to streamed building:',JSON.stringify(saved));
   await page.goto(base+'/?model=swisstopo&detail=1&detailSurface=1&flattened=0'+cameraHash(pose));
   await page.waitForFunction(()=>window.flytastic?.nearDetail?.visible&&window.flytastic.nearDetail.houses>0,null,{timeout:90000});
   assert.equal(await page.evaluate(()=>window.flytastic.effectiveFlattened),true,'View mode bypasses the local complete-cell terrain gate');

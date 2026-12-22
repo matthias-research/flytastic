@@ -14,7 +14,24 @@ try{
   const page=await browser.newPage({viewport:{width:1400,height:950}}),errors=[],writes=[],preparations=[];
   page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(r.url().endsWith('/save'))writes.push(r.postDataJSON());if(r.url().endsWith('/prepare'))preparations.push(r.url());});
   const ready=()=>page.waitForFunction(()=>window.houseWorkshop?.state.views.modelReady&&!document.getElementById('parameters').disabled,null,{timeout:60000});
+  const returnPath='/?model=swisstopo&detail=1&testReturn=1#previous-camera';
+  await page.addInitScript(path=>sessionStorage.setItem('flytastic:return',path),returnPath);
+  await page.route(base+returnPath.split('#')[0],route=>route.fulfill({contentType:'text/html',body:'<title>Viewer</title>'}));
+  const exitEditor=async label=>{
+    await page.getByRole('button',{name:label,exact:true}).click();
+    await page.waitForURL(base+returnPath);
+  };
   const color=async(id,value)=>page.locator('#'+id).evaluate((input,v)=>{input.value=v;input.dispatchEvent(new Event('input',{bubbles:true}));},value);
+  await page.addInitScript(()=>{
+    if(location.search.includes('noPicker')){delete window.EyeDropper;return;}
+    window.EyeDropper=class {
+      async open(){
+        window.pickedWithActivation=navigator.userActivation.isActive;
+        if(!window.sampleColor)throw new DOMException('Cancelled','AbortError');
+        return {sRGBHex:window.sampleColor};
+      }
+    };
+  });
   await page.goto(base+'/house-editor.html?demo=1');await ready();
   assert.equal(await page.locator('#windows').isChecked(),true,'Windows are enabled by default');
   assert.equal(await page.locator('input[type=file],#alignment,#select-all,#set').count(),0);
@@ -42,7 +59,19 @@ try{
   await page.screenshot({path:path.join(directory,'automatic.png')});
   const defaultImage=await page.locator('#building-view').screenshot();
   const gridBefore=await page.evaluate(()=>Array.from(window.houseWorkshop.state.house.facade.pixels));
-  await color('roof-color','#993322');await color('wall-color','#e8dba3');
+  assert.equal(await page.locator('#eyedropper-help').isVisible(),false);
+  await page.click('#roof-eyedropper');
+  assert.equal(await page.evaluate(()=>window.houseWorkshop.state.dirty),false,'Cancelling leaves the house unchanged');
+  assert.equal(await page.locator('#status').getAttribute('data-error'),'false');
+  await page.evaluate(()=>window.sampleColor='#993322');
+  await page.click('#roof-eyedropper');
+  assert.equal(await page.evaluate(()=>window.pickedWithActivation),true);
+  assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.appearance),{roofColor:'#993322'});
+  await page.evaluate(()=>window.sampleColor='#E8DBA3');
+  await page.locator('#wall-eyedropper').press('Enter');
+  assert.equal(await page.inputValue('#wall-color'),'#e8dba3');
+  assert.equal(await page.inputValue('#roof-color'),'#993322');
+  assert.equal(writes.length,0,'Sampling only changes the preview until saved');
   await page.locator('#window-width').fill('65');await page.locator('#shutters').check();await color('shutter-color','#2255bb');
   await page.waitForTimeout(350);assert.notDeepEqual(await page.locator('#building-view').screenshot(),defaultImage);
   const expected={roofColor:'#993322',wallColor:'#e8dba3',windowWidthRatio:0.65,shutters:true,shutterColor:'#2255bb'};
@@ -52,14 +81,20 @@ try{
   assert.deepEqual(await page.evaluate(()=>Array.from(window.houseWorkshop.state.house.facade.pixels)),gridBefore,'Height changes preserve fixed rows and columns');
   await page.locator('#window-spacing').fill('4');expected.windowSpacing=4;
   await page.locator('#windows').uncheck();expected.windows=false;
-  await page.click('#save');await page.waitForFunction(()=>!window.houseWorkshop.state.dirty);
   const id=await page.evaluate(()=>window.houseWorkshop.state.id);
+  const reopen=async()=>{await page.goto(base+'/house-editor.html?id='+id);await ready();};
+  await exitEditor('OK');
   assert.deepEqual(writes[0].appearance,expected);assert.deepEqual(Object.keys(writes[0]).sort(),['source','baseRevision','appearance'].sort());assert.equal(preparations.length,0);
-  await page.goto(base+'/house-editor.html?id='+id);await ready();assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.appearance),expected);
+  await reopen();assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.appearance),expected);
   assert.equal(await page.locator('#windows').isChecked(),false,'Window visibility survives reload');
   assert.equal(await page.locator('#shutters').isDisabled(),true);
   await page.locator('#windows').check();expected.windows=true;
-  await page.click('#save');await page.waitForFunction(()=>!window.houseWorkshop.state.dirty);
+  await exitEditor('OK');await reopen();
+  assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.appearance),expected);
+  await page.click('#reset-all');await exitEditor('Cancel');await reopen();
+  assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.appearance),expected,'Cancel restores the saved settings');
+  await exitEditor('OK');await reopen();
+  assert.equal(writes.length,2,'Cancel and OK without changes create no revisions');
   await page.screenshot({path:path.join(directory,'customized.png')});
   await page.locator('#window-spacing').fill('20');
   assert.equal(await page.locator('#window-spacing-value').textContent(),'Ein Fenster pro Wand');
@@ -100,13 +135,33 @@ try{
   assert.equal(await page.evaluate(()=>window.houseWorkshop.state.dirty),false,'Restoring the saved width and height clears the dirty state');
   await page.locator('#review summary').click();await page.fill('#owner-key','browser-test-key');await page.locator('#owner-access button').click();
   await page.waitForFunction(()=>!document.getElementById('owner-review').hidden);await page.click('#publish');await page.waitForFunction(()=>window.houseWorkshop.state.record.finalized);
-  await page.click('#reset-all');await page.click('#save');await page.waitForFunction(()=>!window.houseWorkshop.state.dirty);
+  await page.click('#reset-all');await exitEditor('OK');await reopen();
+  await page.locator('#review summary').click();
   assert.equal(await page.locator('#windows').isChecked(),true,'Alles automatisch restores the default of showing windows');
   await page.click('#inspect-approved');await page.waitForFunction(()=>window.houseWorkshop.state.record.slot==='rendered');assert.equal(await page.locator('#roof-color').isDisabled(),true);
+  assert.equal(await page.locator('#wall-eyedropper').isDisabled(),true);
   await page.click('#inspect-draft');await ready();assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.appearance),{});
   await page.click('#discard');await page.waitForFunction(()=>window.houseWorkshop.state.appearance.wallColor==='#e8dba3');
   await page.setViewportSize({width:390,height:844});await page.waitForTimeout(250);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await page.screenshot({path:path.join(directory,'mobile.png'),fullPage:true});
+  for(const surface of ['roof','wall']){
+    const input=await page.locator('#'+surface+'-color').boundingBox(),button=await page.locator('#'+surface+'-eyedropper').boundingBox();
+    assert.ok(button.x>=input.x+input.width&&button.y===input.y&&button.width>=44&&button.height>=44);
+  }
+  await page.goto(base+'/house-editor.html?demo=1&noPicker=1');await ready();
+  assert.equal(await page.locator('#eyedropper-help').isVisible(),true);
+  for(const surface of ['roof','wall']){
+    assert.equal(await page.locator('#'+surface+'-eyedropper').isDisabled(),true);
+    assert.equal(await page.locator('#'+surface+'-color').isEnabled(),true);
+  }
+  await color('wall-color','#abcdef');
+  assert.equal(await page.evaluate(()=>window.houseWorkshop.state.appearance.wallColor),'#abcdef');
+  await page.route('**/save',route=>route.fulfill({status:409,json:{error:'Save conflict'}}),{times:1});
+  await page.click('#save');await page.locator('#status[data-error=true]').waitFor();
+  assert.equal(await page.inputValue('#wall-color'),'#abcdef','A failed save keeps the preview open');
+  assert.equal(await page.locator('#save').isEnabled(),true);
+  await exitEditor('Cancel');
+  await reopen();assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.appearance),expected);
   assert.equal(await page.evaluate(()=>window.houseWorkshop.state.views.error),'');assert.deepEqual(errors,[]);
   console.log('House appearance browser checks passed: live shader, settings, save/reload, approval/discard, mobile layout, no legacy editor or UV preparation. Screenshots: '+directory);
 }catch(e){console.error(logs);throw e;}finally{await browser?.close();server?.kill();}

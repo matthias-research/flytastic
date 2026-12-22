@@ -25,18 +25,17 @@ try {
   for(let y=200;y<650&&!selected;y+=35)for(let x=350;x<950&&!selected;x+=35){await page.mouse.click(x,y);selected=await page.locator('#house-card').isVisible();}
   assert.ok(selected,'A normal map tap selects a visible house');
   await page.waitForTimeout(1500);await page.screenshot({path:path.join(directory,'selected-house.png')});
-  await page.click('#house-texture');await page.waitForFunction(()=>window.houseWorkshop||document.getElementById('status')?.dataset.error==='true',null,{timeout:90000});
+  await page.click('#customize-house');await page.waitForFunction(()=>window.houseWorkshop||document.getElementById('status')?.dataset.error==='true',null,{timeout:90000});
   assert.ok(await page.evaluate(()=>Boolean(window.houseWorkshop)),await page.locator('#status').textContent());
-  await page.waitForFunction(()=>window.houseWorkshop.state.views.detail?.houses>0,null,{timeout:90000});
   await page.waitForFunction(()=>window.houseWorkshop.state.views.modelReady,null,{timeout:60000});
   assert.equal(await page.evaluate(()=>window.houseWorkshop.state.views.error),'');
   assert.equal(await page.locator('.cesium-viewer').count(),1);
-  assert.ok(await page.evaluate(()=>window.houseWorkshop.viewer.entities.values.length)>0,'Selected face has a boundary');
+  assert.equal(await page.locator('#parameters').isEnabled(),true);
   await page.setViewportSize({width:390,height:844});await page.waitForTimeout(300);await page.screenshot({path:path.join(directory,'live-editor-portrait.png')});
   await page.click('#back-to-flytastic');await page.waitForFunction(()=>window.flytastic?.ready,null,{timeout:90000});
   const returned=await page.evaluate(()=>window.flytasticSession.camera());
   for(const key of ['eye','yaw','pitch','roll'])assert.deepEqual(returned[key],pose[key],'Closing restores the original landscape camera');
   assert.deepEqual(errors,[]);
-  await writeFile(path.join(directory,'report.json'),JSON.stringify({passed:true,checks:['live building tap and card','same-tab editor','single landscape preview with nearby houses','selected face boundary','portrait layout','return camera'],errors},null,2));
+  await writeFile(path.join(directory,'report.json'),JSON.stringify({passed:true,checks:['live building tap and card','same-tab editor','single building preview','appearance controls','portrait layout','return camera'],errors},null,2));
   console.log(`Live house selection passed. Artifacts: ${directory}`);
 } catch(e){console.error(logs);throw e;} finally {await browser?.close();server.kill();}

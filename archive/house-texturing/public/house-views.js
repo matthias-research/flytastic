@@ -1,8 +1,8 @@
 import {houseColorUniforms,houseColorFragment,faceColorTexture} from './house-colors.js';
 import {loadHouseModel} from './house-geometry.js';
 import {projectHouse,facingFaces,drawSilhouette,visibleProjectedEdges,drawVisibleEdges} from './house-projection.js';
-import {configureAmbientOcclusion} from './ambient-occlusion.js';
-import {buildingNoiseTexture,BUILDING_FINISH_GLSL,BUILDING_LIGHTING_GLSL} from './building-appearance.js';
+import {configureAmbientOcclusion} from '../../../public/ambient-occlusion.js';
+import {buildingNoiseTexture,BUILDING_FINISH_GLSL,BUILDING_LIGHTING_GLSL} from '../../../public/building-appearance.js';
 
 // The editor owns one viewer containing only the selected building.
 export function createHouseViews(C,landscape) {

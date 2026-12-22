@@ -1,14 +1,14 @@
-import {prepareHouse,loadHouseModel,surfaceKind} from './house-geometry.js';
+import {prepareHouse,loadHouseModel} from './house-model.js';
 import {extractBuilding,demoTriangles} from './house-building.js';
 import {facadeStyle,customWallGrid,facadeUniform,CHURCH_WINDOW_HEIGHT} from './building-appearance.js';
-import {faceColorPixels} from './house-colors.js';
 import {appearanceKey,appearanceUniforms} from './house-appearance.js';
 import {createSceneryShader} from './near-detail.js';
 import {configureAmbientOcclusion} from './ambient-occlusion.js';
 
-const $=id=>document.getElementById(id),C=window.Cesium,api='/api/house-textures';
+const $=id=>document.getElementById(id),C=window.Cesium,api='/api/house-appearance';
 let source,id,house,record,user,model,shader,sphere,initialView,style,baseline=0,busy=true,appearance={},saved={},error='',disposed=false;
 const abort=new AbortController();
+let returnUrl='/?model=swisstopo&detail=1',leaving=false;
 const ordered=value=>JSON.stringify(Object.entries(value).sort(([a],[b])=>a.localeCompare(b)));
 const dirty=()=>ordered(appearance)!==ordered(saved);
 const message=(text,failed=false)=>{$('status').textContent=text;$('status').dataset.error=String(failed);};
@@ -19,8 +19,9 @@ async function request(route='',data){
 const guard=fn=>async(...args)=>{if(busy)return;busy=true;controls();try{await fn(...args);}catch(e){message(e.message,true);}finally{busy=false;controls();}};
 function controls(){
   const readonly=record?.slot==='rendered';
-  $('parameters').disabled=busy||!house||readonly;$('save').disabled=busy||!house||readonly||!dirty();
-  $('back-to-flytastic').textContent=dirty()?'Verwerfen':'Zurück';
+  $('parameters').disabled=busy||leaving||!house||readonly;
+  $('save').disabled=busy||leaving||!house;
+  $('back-to-flytastic').disabled=busy||leaving;
   $('owner-access').hidden=Boolean(user);$('owner-review').hidden=!user;
   for(const key of ['publish','discard'])$(key).disabled=busy||!record||!record.pendingReview||readonly;
   $('publish').disabled||=dirty();
@@ -62,6 +63,22 @@ function change(key,value){
   if(key==='windowSpacing')updateGrid();sync();message('Vorschau · Noch nicht gespeichert.');
 }
 for(const [element,key] of [['roof-color','roofColor'],['wall-color','wallColor'],['shutter-color','shutterColor']])$(element).oninput=e=>change(key,e.target.value);
+const canPickColor=typeof window.EyeDropper==='function';
+$('eyedropper-help').hidden=canPickColor;
+for(const [surface,key] of [['roof','roofColor'],['wall','wallColor']]){
+  const button=$(surface+'-eyedropper');
+  button.disabled=!canPickColor;
+  button.onclick=async()=>{
+    if(button.matches(':disabled'))return;
+    try{
+      // Open directly from the click to retain browser user activation.
+      const {sRGBHex}=await new window.EyeDropper().open({signal:abort.signal});
+      if(!disposed)change(key,sRGBHex.toLowerCase());
+    }catch(e){
+      if(e.name!=='AbortError'&&!disposed)message('Die Pipette konnte nicht geöffnet werden. Bitte das Farbfeld verwenden.',true);
+    }
+  };
+}
 $('window-width').oninput=e=>change('windowWidthRatio',Number(e.target.value)/100);
 $('window-spacing').oninput=e=>change('windowSpacing',Number(e.target.value)===20?0:Number(e.target.value));
 $('window-height').oninput=e=>change('windowHeightRatio',Number(e.target.value)/100);
@@ -95,11 +112,10 @@ $('reset-view').onclick=resetView;
 async function preview(){
   if(!house)return;
   // Use the flight renderer's wall classification and procedural shader.
-  for(const face of house.faces)for(const member of face.members){const triangle=house.mesh[member];if(triangle.roofColor===undefined)triangle.roofColor=surfaceKind(house,face)==='wall'?null:[130,116,104];}
-  house.pixels=faceColorPixels(house);house.facade=customWallGrid(house,style||facadeStyle(source.buildingId,`${source.tile.url}:${source.part}:${source.feature}`),appearance);
-  const nextShader=createSceneryShader(C,'textured',{walls:'#e9e7e2',lights:1,ambient:1},undefined,{house,appearance},true,true);
+  house.facade=customWallGrid(house,style||facadeStyle(source.buildingId,`${source.tile.url}:${source.part}:${source.feature}`),appearance);
+  const nextShader=createSceneryShader(C,'customHouse',{walls:'#e9e7e2',lights:1,ambient:1},undefined,{house,appearance},true,true);
   nextShader.setUniform('u_ready',1);nextShader.setUniform('u_age',1);nextShader.setUniform('u_layerOpacity',1);
-  let next;try{next=await loadHouseModel(C,viewer,house,undefined,{customShader:nextShader});}catch(e){nextShader.destroy();throw e;}
+  let next;try{next=await loadHouseModel(C,viewer,house,{customShader:nextShader});}catch(e){nextShader.destroy();throw e;}
   if(disposed){viewer.scene.primitives.remove(next);nextShader.destroy();return;}
   if(model)viewer.scene.primitives.remove(model);if(shader&&!shader.isDestroyed())shader.destroy();model=next;shader=nextShader;
 }
@@ -107,10 +123,23 @@ async function loadRecord(slot='draft'){
   record=await request(`/${id}?slot=${slot}`);baseline=record?.latest||(await request(`/${id}?baseline=1`))?.latest||0;
   appearance={...record?.appearance};saved={...appearance};await preview();sync();
 }
+function returnToViewer(){
+  leaving=true;
+  controls();
+  location.replace(returnUrl);
+}
 $('save').onclick=guard(async()=>{
-  record=await request(`/${id}/save`,{source,appearance,baseRevision:record?.latest||baseline});saved={...appearance};baseline=record.latest;
-  sync();message('Gespeichert. Die Darstellung ist im Flug sichtbar.');
+  if(dirty()&&record?.slot!=='rendered'){
+    message('Änderungen werden gespeichert …');
+    record=await request(`/${id}/save`,{source,appearance,baseRevision:record?.latest||baseline});
+    saved={...appearance};
+  }
+  returnToViewer();
 });
+$('back-to-flytastic').onclick=()=>{
+  appearance={...saved};
+  returnToViewer();
+};
 async function reviews(){
   if(!user)return;const pending=await request('/reviews');$('reviews').replaceChildren();
   for(const item of pending){const li=document.createElement('li'),link=document.createElement('a');link.href=`/house-editor.html?id=${item.id}&review=1`;link.textContent=`Entwurf ${item.latest} · ${new Date(item.date).toLocaleString('de-CH')}`;li.append(link);$('reviews').append(li);}
@@ -125,19 +154,18 @@ $('discard').onclick=guard(async()=>{
   if(result.removed){record=null;baseline=(await request(`/${id}?baseline=1`)).latest;appearance={};saved={};await preview();sync();}
   else await loadRecord();await reviews();message('Änderungen verworfen.');
 });
-$('back-to-flytastic').onclick=e=>{if(busy)e.preventDefault();else appearance={...saved};};
 window.addEventListener('beforeunload',e=>{if(dirty()){e.preventDefault();e.returnValue='';}});
 window.addEventListener('pagehide',()=>{disposed=true;abort.abort();viewer.destroy();if(shader&&!shader.isDestroyed())shader.destroy();});
 async function boot(){
-  try{const back=sessionStorage.getItem('flytastic:return');if(back?.startsWith('/?'))$('back-to-flytastic').href=back;}catch{}
+  try{const back=sessionStorage.getItem('flytastic:return');if(back?.startsWith('/?'))returnUrl=back;}catch{}
   ({user}=await request('/session'));const query=new URLSearchParams(location.search);
   if(query.has('review'))$('review').open=true;
-  if(query.has('id')){id=query.get('id');const existing=await request(`/${id}`);if(!existing)throw Error('Haus nicht gefunden.');source=existing.source;if(existing.appearance===undefined)id=undefined;}
+  if(query.has('id')){id=query.get('id');const existing=await request(`/${id}`);if(!existing)throw Error('Haus nicht gefunden.');source=existing.source;}
   else if(query.has('demo'))source={tile:{url:'https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/v1/20260520/demo.b3dm',frame:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],upAxis:'Z'},part:0,feature:0};
   else if(location.hash){const {view,...selected}=JSON.parse(decodeURIComponent(location.hash.slice(1)));source=selected;initialView=view;}
   else if(query.has('review')){await reviews();message(user?'Haus aus der Prüfliste auswählen.':'Für die Prüfung entsperren.');return;}
   else throw Error('Bitte zuerst ein Haus im Flug auswählen.');
-  if(source.tile.url.endsWith('/demo.b3dm'))house=prepareHouse(demoTriangles(C),undefined,{pack:false});
+  if(source.tile.url.endsWith('/demo.b3dm'))house=prepareHouse(demoTriangles(C));
   else {const extracted=await extractBuilding(source,undefined,abort.signal,{preview:true});house=extracted.house;source=extracted.source;style=extracted.style;}
   if(!id)id=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(appearanceKey(source)))),v=>v.toString(16).padStart(2,'0')).join('');
   sphere=C.BoundingSphere.fromPoints(house.mesh.flatMap(t=>t.points.map(p=>new C.Cartesian3(...p.map((v,i)=>v+house.origin[i])))));resetView();

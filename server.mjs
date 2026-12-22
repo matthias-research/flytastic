@@ -12,13 +12,11 @@ try{packs=await readCatalog(root);}catch(error){console.warn(`Original dataset u
 const publicRoot=new URL('./public/',import.meta.url),cesiumRoot=fileURLToPath(new URL('./node_modules/cesium/Build/Cesium/',import.meta.url));
 const files=new Map([['/','index.html']]);
 files.set('/house-appearance.js','house-appearance.js');
-for(const name of ['house-photos.js','house-photos.css','house-export.js','house-colors.js'])files.set(`/${name}`,name);
 for(const name of ['ambient-occlusion.js','ao-depth.js','building-appearance.js'])files.set(`/${name}`,name);
 files.set('/vendor-modules.js','vendor-modules.js');
 for(const name of ['mobile-fullscreen.js','mobile-fullscreen.css'])files.set(`/${name}`,name);
-for(const name of ['house-optimize.js','house-prepare-worker.js','house-projection.js','house-selection.js'])files.set(`/${name}`,name);
 const houseStore=createHouseStore(process.env.FLYTASTIC_TEXTURES||fileURLToPath(new URL('./.local/house-textures/',import.meta.url)));
-for(const name of ['house-editor.html','house-editor.css','house-editor.js','house-geometry.js','house-atlas.js','house-textures.js','house-views.js','house-source.js','house-atlas-layout.js','house-layout.js','house-building.js'])files.set(`/${name}`,name);
+for(const name of ['house-editor.html','house-editor.css','house-editor.js','house-model.js','house-overrides.js','house-source.js','house-building.js'])files.set(`/${name}`,name);
 for(const name of ['app.js','models.js','terrain.js','geometry-worker.js','lod.js','math.js','camera-state.js','flight.js','flight-controls.js','frame-metrics.js','flight-terrain.js','swiss-coordinates.js','quantized-mesh.js','surface-heights.js','surface-stream.js','surface-tile.js','surface-worker.js','surface-provider.js','renderers/flytastic.js','renderers/cesium.js','style.css'])files.set(`/${name}`,name);
 const mime={html:'text/html; charset=utf-8',js:'text/javascript; charset=utf-8',css:'text/css; charset=utf-8',json:'application/json',wasm:'application/wasm',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',svg:'image/svg+xml'};
 files.set('/snow.js','snow.js');
@@ -42,7 +40,8 @@ files.set('/overlays/village-flag-credits.html','overlays/village-flag-credits.h
 const server=http.createServer(async(req,res)=>{
   try {
     const url=new URL(req.url,'http://localhost');
-    if(url.pathname==='/api/house-textures'||url.pathname.startsWith('/api/house-textures/')){await houseStore(req,res,url);return;}
+    if(url.pathname==='/api/house-textures'||url.pathname.startsWith('/api/house-textures/')){res.writeHead(410).end();return;}
+    if(url.pathname==='/api/house-appearance'||url.pathname.startsWith('/api/house-appearance/')){await houseStore(req,res,url);return;}
     if(!['GET','HEAD'].includes(req.method)){res.writeHead(405).end();return;}
     const pathname=new URL(req.url,'http://localhost').pathname;
     let body,type;
@@ -54,10 +53,6 @@ const server=http.createServer(async(req,res)=>{
       body=await readFile(path.join(root,pathname.endsWith('elevation')?'elev100.dat':'elevtree.dat'));type='application/octet-stream';
     }else if(/^\/api\/tile\/[C-I]\/\d+\/\d+$/.test(pathname)){
       const [,,,id,x,y]=pathname.split('/'),pack=packs.find(p=>p.id===id);body=pack&&await readTile(root,pack,+x,+y);type='image/jpeg';
-    }else if(pathname==='/vendor/xatlas/index.js'){
-      body=(await readFile(new URL('./node_modules/xatlas-wasm/dist/index.mjs',import.meta.url),'utf8')).replace('new URL("xatlas.wasm", import.meta.url).href','new URL("/vendor/xatlas/xatlas.wasm", globalThis.location.href).href');type=mime.js;
-    }else if(pathname==='/vendor/xatlas/xatlas.wasm'){
-      body=await readFile(new URL('./node_modules/xatlas-wasm/dist/xatlas.wasm',import.meta.url));type=mime.wasm;
     }else if(pathname==='/vendor/draco/decoder.js'){
       body=(await readFile(new URL('./node_modules/draco3d/draco_decoder_nodejs.js',import.meta.url),'utf8'))+'\nexport default DracoDecoderModule;';type=mime.js;
     }else if(pathname==='/vendor/draco/decoder.wasm'){

@@ -142,29 +142,23 @@ self.onmessage=async({data})=>{
     try {
       if(!data.tile.url.startsWith('https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/'))throw Error('Unexpected building source');
       const buffer=data.buffer||await response(data.tile.url,undefined,16*1024*1024);
-      if(data.texture?.preview){
+      if(data.modelOptions?.preview){
         const source=resolveBuildingSource(buffer,data),members=sourceMembers(source);
         const {colors}=await colorsFor({...data.tile,kind:'houses'},buffer,AbortSignal.timeout(45000));
-        data.texture.roofs=Object.fromEntries(members.map(m=>[m.part+':'+m.feature,colors[m.part].slice(m.feature*3,m.feature*3+3)]));
+        data.modelOptions.roofs=Object.fromEntries(members.map(m=>[m.part+':'+m.feature,colors[m.part].slice(m.feature*3,m.feature*3+3)]));
         const props=tileParts(buffer)[source.part].properties,f=source.feature;
-        data.texture.style=facadeStyle(props.UUID?.[f]||props['gml:id']?.[f],props.EGID?.[f]||`${data.tile.url}:${source.part}:${f}`);
+        data.modelOptions.style=facadeStyle(props.UUID?.[f]||props['gml:id']?.[f],props.EGID?.[f]||`${data.tile.url}:${source.part}:${f}`);
       }
-      const triangles=await buildingSamples(buffer,data.tile.frame,draco,data.tile.upAxis,{part:data.part,feature:data.feature,roofs:data.texture?.roofs});
-      if(data.texture){
-        // Assemble large custom models here. Only the final binary and colour
-        // lookup cross back to the viewer, never the expanded geometry.
-        const {expandHouse}=await import('./house-layout.js');
-        const {prepareHouse,houseGeometry}=await import('./house-geometry.js');
-        const {packGlb}=await import('./house-export.js');
-        const {faceColorPixels}=await import('./house-colors.js');
+      const triangles=await buildingSamples(buffer,data.tile.frame,draco,data.tile.upAxis,{part:data.part,feature:data.feature,roofs:data.modelOptions?.roofs});
+      if(data.modelOptions){
+        const {prepareHouse,houseGlb}=await import('./house-model.js');
         const {customWallGrid}=await import('./building-appearance.js');
-        const {house,colors,atlas,style,appearance}=data.texture;
-        const model=house?expandHouse(house,triangles):prepareHouse(triangles,undefined,{pack:false});
-        if(data.texture.preview){self.postMessage({type:'extracted',id:data.id,house:model,style,source:resolveBuildingSource(buffer,data)});return;}
-        const bytes=packGlb(houseGeometry(model,atlas,{colors})),pixels=faceColorPixels(model,colors);
+        const {style,appearance}=data.modelOptions;
+        const model=prepareHouse(triangles);
+        if(data.modelOptions.preview){self.postMessage({type:'extracted',id:data.id,house:model,style,source:resolveBuildingSource(buffer,data)});return;}
         const facade=customWallGrid(model,style,appearance);
-        const glb=new Blob([bytes],{type:'model/gltf-binary'});
-        self.postMessage({type:'extracted',id:data.id,house:{origin:model.origin,glb,pixels,facade}},[pixels.buffer,facade.pixels.buffer]);
+        const glb=houseGlb(model);
+        self.postMessage({type:'extracted',id:data.id,house:{origin:model.origin,glb,facade}},[facade.pixels.buffer]);
         return;
       }
       const source=resolveBuildingSource(buffer,data);

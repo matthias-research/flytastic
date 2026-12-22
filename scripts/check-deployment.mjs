@@ -15,14 +15,10 @@ for(const pack of catalog) {
   assert.equal(digest(remote),digest(await readTile(DEFAULT_DATA,pack,x,y)),pack.id+' tile matches local data');
 }
 for(const [route,file]of [['/api/elevation','elev100.dat'],['/api/tree','elevtree.dat']])assert.equal(digest(Buffer.from(await(await get(route)).arrayBuffer())),digest(await readFile(new URL('../models/original/GEODAT/'+file,import.meta.url))));
-const local=JSON.parse(await readFile(new URL('../.local/house-textures/index.json',import.meta.url),'utf8'));
-const index=await(await get('/api/house-textures')).json();
-for(const id of Object.keys(local)) {
-  assert.ok(index.some(item=>item.id===id));
-  const record=await(await get('/api/house-textures/'+id)).json();assert.equal(record.latest,local[id].latest);
-  const filename=record.atlas.split('/').pop();assert.equal(digest(Buffer.from(await(await get(record.atlas)).arrayBuffer())),digest(await readFile(new URL('../.local/house-textures/assets/'+filename,import.meta.url))));
-}
-console.log('Live HTTP checks passed: both models, all seven image archives, exact elevation/tree hashes, and all three migrated house textures.');
+const index=await(await get('/api/house-appearance')).json();
+assert.ok(index.every(item=>item.appearance===true));
+assert.equal((await fetch(base+'/api/house-textures')).status,410);
+console.log('Live HTTP checks passed for both models, original terrain and the appearance index.');
 await mkdir('.local/deployment-check',{recursive:true});
 const browser=await chromium.launch({channel:process.env.FLYTASTIC_TEST_BROWSER||'msedge',headless:true});
 try {
@@ -40,7 +36,7 @@ try {
   }
   await page.goto(base+'/house-editor.html?demo=1');
   await page.waitForFunction(()=>window.houseWorkshop?.state.views.modelReady,null,{timeout:90000});
-  assert.equal(await page.locator('#parameters').isVisible(),true);assert.equal(await page.evaluate(()=>window.houseWorkshop.state.house.version),4);
+  assert.equal(await page.locator('#parameters').isVisible(),true);assert.equal(await page.locator('#roof-eyedropper,#wall-eyedropper').count(),2);
   await page.screenshot({path:'.local/deployment-check/editor.png'});
-  assert.deepEqual(errors,[]);console.log('Live browser preparation and editor preview passed.');
+  assert.deepEqual(errors,[]);console.log('Live editor preview passed.');
 }finally{await browser.close();}

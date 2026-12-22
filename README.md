@@ -55,6 +55,9 @@ caches. Returning to an already viewed surface avoids rebuilding its heightmaps.
 Choose **Swisstopo**, enable houses, select a house, then choose **Haus anpassen**.
 The editor previews the whole building while you adjust roof color, wall color,
 horizontal window spacing, window width, window height, window shutters and shutter color.
+Use the eyedropper beside **Dachfarbe** or **Wandfarbe** to pick a visible pixel
+anywhere on your screen. Press Escape to cancel. If the browser does not
+support screen picking, the standard color fields remain available.
 Horizontal spacing remains adjustable, including one window per wall at its maximum.
 Vertical floor spacing stays fixed. Width ranges
 from 10% to 100% of the horizontal spacing. Height ranges from 10% to 100% of
@@ -64,9 +67,9 @@ Shutters and sills follow the window height. Shutters disappear as horizontal ga
 **Fenster** is checked by default. Unchecking it hides all procedural windows,
 frames, sills and shutters while retaining their settings for when windows are enabled again.
 
-**Speichern** saves only the appearance parameters and stays in the editor.
-**Verwerfen** leaves unsaved changes behind and returns to the viewer. New
-settings appear when the viewer loads the house again. Contributions require
+**OK** saves changes and returns to the previous camera view. **Cancel**
+discards the preview and returns to the same view with the saved settings.
+If saving fails, the editor stays open with your changes. Contributions require
 no account. Building UUIDs keep settings associated across source tile revisions;
 otherwise settings belong to the selected source tile and feature.
 
@@ -76,18 +79,16 @@ or removes an unapproved contribution. Concurrent saves reject stale revisions.
 Owner access uses `FLYTASTIC_OWNER_KEY`, or the generated `owner-key` in
 `.local/house-textures/`. `FLYTASTIC_TEXTURES` overrides the storage directory.
 
-Photo uploads, triangle selection, texture fitting, per-face painting and the
-old editor export controls are disabled. Their write endpoints return HTTP 410.
-Existing saved photo textures and source photos remain stored. Appearance records
-use separate identities and take precedence over legacy textures for that house.
-No texture atlas or UV layout is generated for appearance edits.
+The editor and viewer use `/api/house-appearance`. On first use, the store
+copies only the parameter entries from the previous index into
+`appearances.json`. It preserves the original files and skips legacy records.
+The old `/api/house-textures` routes return HTTP 410, including direct links
+to photos and painted images.
 
 Try `/house-editor.html?demo=1` for an offline synthetic house. Run
 `npm run test:house-appearance` for Chrome checks of the preview, saves, reloads,
 review and mobile layout. Screenshots use isolated `.local/house-appearance-browser-*/`
-directories. The older texture browser scripts and [HOUSE-TEXTURING.md](HOUSE-TEXTURING.md)
-describe the retired workflow; geometry and storage compatibility tests retain
-coverage of existing assets.
+directories. The [archived texturing tools](archive/house-texturing/) are separate from the application.
 
 ### House numbers (Swisstopo)
 
@@ -179,10 +180,8 @@ get one row of windows with the usual horizontal spacing. The row starts at
 the lowest eave of the usable walls and extends down 85% of the wall height
 by default. Separately classified church towers have no generated windows.
 
-The scenery applies these defaults only to unpainted surfaces. Photo pixels
-cover the base according to their opacity, including on partially textured
-houses. No generated detail is saved to a community record, baked into an
-atlas or included in the editing and export workflow.
+The scenery uses these defaults for all houses, including those previously
+painted or textured. Saved appearance settings override the defaults.
 
 The [May 2026 building index](https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/v1/20260520/tileset.json)
 stays pinned because saved edits reference tile URLs and feature IDs. For
@@ -604,36 +603,33 @@ npm run deploy
 ```
 
 `npm run deploy` builds and publishes the app and vendor assets. It preserves
-saved textures and owner sessions. Deployments are manual; a Git push does not
+saved settings and owner sessions. Deployments are manual; a Git push does not
 publish. `npm run deploy:preview` runs the Cloudflare runtime locally; create an
 ignored `.dev.vars` with test-only `OWNER_KEY` and `SESSION_SECRET` values before
 using the editor locally. Preview storage is separate from production.
 
 The Worker serves static assets and the original landscape API. Original imagery
-archives live as 32 MiB R2 chunks and are decoded on demand. Baked house JPEGs
-also live in the private `flytastic-data` R2 bucket. SQLite-backed Durable Object
-storage holds the texture records and frozen layouts and serializes revisions.
-Browser workers perform xatlas preparation. Shared source photos live separately
-in R2, with photo records in Durable Object storage; alignment remains in the browser. Guest sessions are signed, secure, HTTP-only cookies. Preparation
-is limited to 30 requests per 10 minutes and other contribution writes to 60 per
-hour, for both the guest session and IP address. Owner login permits 10 attempts
+archives live as 32 MiB R2 chunks and are decoded on demand. House settings and review
+revisions use the existing SQLite-backed Durable Object. The house editor
+does not access R2. Guest sessions use signed, secure, HTTP-only cookies.
+Contribution writes are limited to 60 per hour per guest session and IP address.
+Owner login permits 10 attempts
 per 15 minutes per IP.
 
 Owner review currently uses the same private key as local hosting, from
 `.local/house-textures/owner-key`, installed as the Worker `OWNER_KEY` secret.
 Cloudflare Access email login and Turnstile are not configured. The current
-shared texture index is intended for the initial deployment; partitioned
+shared appearance index is intended for the initial deployment; partitioned
 geographic lookup is still needed before nationwide contribution volume.
 
-Initial provisioning used `scripts/configure-cloudflare-secrets.mjs` (once),
-`scripts/upload-cloudflare-data.mjs` (resumable R2 upload), and
-`scripts/import-cloudflare-textures.mjs` (owner-authenticated import into an empty
-store). The three existing saved houses were migrated. Do not rerun secret
-configuration for ordinary deployments: it rotates the session-signing secret.
-Local landscape files, textures, and the owner key are excluded from app builds.
-`node scripts/check-deployment.mjs` checks the live viewers, preparation, and
-migrated data; its baseline checks expect this PC's original dataset and three
-initial house records. Unit/runtime checks use separate test storage.
+Initial provisioning used `scripts/configure-cloudflare-secrets.mjs` and
+`scripts/upload-cloudflare-data.mjs` for the landscape data. Running secret
+configuration again rotates the session-signing secret. Ordinary deployments
+do not require either script. Local files and the owner key are excluded
+from app builds.
+
+`node scripts/check-deployment.mjs` checks the live viewers, landscape data,
+appearance index, editor and retirement of the old routes.
 
 ## Temporary phone preview
 

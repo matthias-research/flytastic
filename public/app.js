@@ -175,7 +175,7 @@ $('locate').onclick=()=>{
     catch(e){notice=e.message;noticeUntil=performance.now()+7000;}finally{$('locate').disabled=false;}
   },()=>{$('locate').disabled=false;notice='Standort nicht verfügbar. Bitte Standortfreigabe und HTTPS prüfen.';noticeUntil=performance.now()+8000;},{enableHighAccuracy:true,timeout:15000,maximumAge:30000});
 };
-$('house-texture').onclick=()=>{
+$('customize-house').onclick=()=>{
   if(!selectedHouse)return;pauseFlight();
   const returnUrl=new URL(location.href);returnUrl.hash=cameraHash(camera());
   try{sessionStorage.setItem('flytastic:return',returnUrl.pathname+returnUrl.search+returnUrl.hash);}catch{}

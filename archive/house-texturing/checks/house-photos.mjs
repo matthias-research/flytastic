@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,mkdir} from 'node:fs/promises';
 import path from 'node:path';
 import {createHouseStore} from '../lib/house-store.mjs';
-import {callHouseStore} from '../cloudflare/http-adapter.mjs';
+import {callHouseStore} from '../../../cloudflare/http-adapter.mjs';
 import {createCloudStorage} from '../cloudflare/storage.mjs';
 
 const source={tile:{url:'https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/v1/20260520/demo.b3dm',frame:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]},part:0,feature:0};

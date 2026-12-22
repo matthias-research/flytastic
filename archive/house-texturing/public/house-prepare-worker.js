@@ -1,6 +1,6 @@
 import {optimizeHouse} from './house-optimize.js';
 import {compactHouse} from './house-layout.js';
-import {loadVendorModule} from './vendor-modules.js';
+import {loadVendorModule} from '../../../public/vendor-modules.js';
 
 self.onmessage=async({data})=>{
   try {

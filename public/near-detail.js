@@ -1,11 +1,10 @@
-import {houseColorUniforms,houseColorSample} from './house-colors.js';
 import {appearanceUniforms} from './house-appearance.js';
 import {buildingNoiseTexture,BUILDING_FINISH_GLSL,BUILDING_LIGHTING_GLSL,
   facadeUniform,FACADE_VERTEX,FACADE_FRAGMENT} from './building-appearance.js';
 import {COVERAGE_GLSL,TREE_FINISH_GLSL,treeTextureDefine} from './tree-finish.js';
 import {DETAIL,TILE_DETAIL,detailNear,regionDistance} from './near-detail-policy.js';
 import {createDetailShaderWarmup} from './near-detail-shaders.js';
-import {createHouseTextures} from './house-textures.js';
+import {createHouseOverrides} from './house-overrides.js';
 import {resolveHouseMembers,sourceMembers,sameHouseTile} from './house-source.js';
 
 function wallColor(C,value) {
@@ -29,7 +28,7 @@ export function createSceneryShader(C,kind,appearance,terrain,houseRecord,materi
       varyings:{v_windowCell:C.VaryingType.VEC2},
       vertexShaderText:FACADE_VERTEX,
     }),
-    uniforms:{...(kind==='textured'?houseColorUniforms(C,houseRecord.house,houseRecord.colors,Boolean(houseRecord.atlas)):{}),u_ready:{type:C.UniformType.FLOAT,value:0},u_age:{type:C.UniformType.FLOAT,value:0},u_layerOpacity:{type:C.UniformType.FLOAT,value:1},u_cameraRadius:{type:C.UniformType.FLOAT,value:0},
+    uniforms:{u_ready:{type:C.UniformType.FLOAT,value:0},u_age:{type:C.UniformType.FLOAT,value:0},u_layerOpacity:{type:C.UniformType.FLOAT,value:1},u_cameraRadius:{type:C.UniformType.FLOAT,value:0},
       ...(kind!=='trees'?{
         ...appearanceUniforms(C,houseRecord?.appearance),
         u_facadeMap:{type:C.UniformType.SAMPLER_2D,value:facadeUniform(C,houseRecord?.house?.facade)},
@@ -65,12 +64,10 @@ export function createSceneryShader(C,kind,appearance,terrain,houseRecord,materi
         tint=feature.color.rgb;
         #endif
         vec3 color=tint;
-        ${kind==='textured'?`
-        float untextured=1.0-material.alpha*u_photoTexture;
-        ${houseColorSample}
-        if(facePaint.a<0.5&&untextured>0.0)base=czm_srgbToLinear(facadeColor(0,length(fsInput.attributes.positionEC)));
-        if(facePaint.a>=0.5)base=mix(base,czm_srgbToLinear(u_roofOverride.rgb),u_roofOverride.a);
-        color=mix(material.diffuse,base,untextured);`:''}
+        ${kind==='customHouse'?`
+        vec4 roof=fsInput.attributes.roof;
+        vec3 surface=roof.a>0.5?mix(roof.rgb,u_roofOverride.rgb,u_roofOverride.a):facadeColor(0,length(fsInput.attributes.positionEC));
+        color=czm_srgbToLinear(surface);`:''}
         ${kind==='houses'?`bool roof=material.diffuse.r>material.diffuse.g*1.5;
         #ifdef HAS_SELECTED_FEATURE_ID
         if(!roof)color=facadeColor(feature.id,length(fsInput.attributes.positionEC));
@@ -85,10 +82,9 @@ export function createSceneryShader(C,kind,appearance,terrain,houseRecord,materi
         vec3 offset=mat3(czm_model)*fsInput.attributes.positionMC;
         vec3 surfacePosition=vec3(dot(offset,east),dot(offset,north),dot(offset,up));
         float finish=1.0;
-        if(u_materialDetail>0.5${kind==='textured'?'&&untextured>0.001':''}){
+        if(u_materialDetail>0.5){
           float distanceToEye=length(fsInput.attributes.positionEC);
           finish=abs(local.z)<0.3?facadeFinish(surfacePosition,local,distanceToEye):roofFinish(surfacePosition.xy,distanceToEye);
-          ${kind==='textured'?'finish=mix(1.0,finish,untextured);':''}
         }`:
         `if(color.b>239.5/255.0&&color.b<1.0){
           if(threshold<(color.b*255.0-239.0)/16.0)discard;
@@ -97,7 +93,7 @@ export function createSceneryShader(C,kind,appearance,terrain,houseRecord,materi
         color=treeFinish(color,v_treeReference,fsInput.attributes.normalEC,fsInput.attributes.positionEC);float shade=1.0;`}
         // HIGHLIGHT preserves the source red/yellow roof classification above.
         // Undo Cesium's later feature multiplication (same pinned adapter as SwissExplorer).
-        ${kind==='textured'?'material.diffuse=color*shade*finish;':kind==='houses'?`#ifdef HDR
+        ${kind==='customHouse'?'material.diffuse=color*shade*finish;':kind==='houses'?`#ifdef HDR
         material.diffuse=czm_srgbToLinear(color*finish)*shade/max(czm_gammaCorrect(tint),vec3(0.0001));
         #else
         material.diffuse=czm_srgbToLinear(color*finish/max(tint,vec3(0.0001)))*shade;
@@ -118,7 +114,7 @@ export function createNearDetail(C,viewer,{workerFactory=()=>new Worker(new URL(
   const appearance={lights:1,ambient:1,walls:'#e9e7e2'};
   let visible=true,cameraRadius=0;
   const warmup=warmupFactory(C,viewer);
-  const textures=createHouseTextures(C,viewer,record=>{const shader=createSceneryShader(C,'textured',appearance,terrain,record,materialDetail);shader.setUniform('u_layerOpacity',visible?1:0);shader.setUniform('u_cameraRadius',cameraRadius);return shader;},warmup,excludeHouse);
+  const overrides=createHouseOverrides(C,viewer,record=>{const shader=createSceneryShader(C,'customHouse',appearance,terrain,record,materialDetail);shader.setUniform('u_layerOpacity',visible?1:0);shader.setUniform('u_cameraRadius',cameraRadius);return shader;},warmup,excludeHouse);
   let worker,disposed=false,active=false,selection=0,job=0,busy,center,lastNow=0,nextSelect=0,nextAdmission=0,cooldown=0;
   let selected=[],selecting=false,error='',completed=0,cached=0,failures=0,clearance,stage='waiting';
   let requestedGroupKey='',selectedGroupKey='',clipSignature='';
@@ -135,7 +131,7 @@ export function createNearDetail(C,viewer,{workerFactory=()=>new Worker(new URL(
   }
   function drop(entry) {
     entry.dead=true;entry.removeLoad?.();entry.removeFailure?.();
-    textures.drop(entry);
+    overrides.drop(entry);
     for(const detach of entry.detachModels||[])detach();
     if(entry.tileset&&!entry.tileset.isDestroyed()){cancel(entry.tileset.root);viewer.scene.primitives.remove(entry.tileset);}
     if(entry.shader&&!entry.shader.isDestroyed())entry.shader.destroy();
@@ -314,7 +310,7 @@ export function createNearDetail(C,viewer,{workerFactory=()=>new Worker(new URL(
           if(excludeHouse&&!entry.excluded&&entry.tile.url===excludeHouse.tile.url&&JSON.stringify(entry.tile.frame)===JSON.stringify(excludeHouse.tile.frame)) {
             for(const member of sourceMembers(excludeHouse)){const part=entry.parts[member.part];if(part&&member.feature<part.featuresLength)part.getFeature(member.feature).color=new C.Color(1,1,1,0);}entry.excluded=true;
           }
-          if(entry.tile.kind==='houses'&&!entry.customStarted)textures.attach(entry).catch(e=>console.warn(e));
+          if(entry.tile.kind==='houses'&&!entry.customStarted)overrides.attach(entry).catch(e=>console.warn(e));
           const allowed=entry.canDraw?.()!==false;
           if(allowed&&!entry.terrainReady)entry.born=now;
           entry.terrainReady=allowed;entry.shader.setUniform('u_age',allowed?(now-entry.born)/1000:0);
@@ -328,6 +324,6 @@ export function createNearDetail(C,viewer,{workerFactory=()=>new Worker(new URL(
       houses:[...entries.values()].filter(e=>e.ready&&e.terrainReady&&!e.gpuPending?.size&&e.tile.kind==='houses').length,trees:[...entries.values()].filter(e=>e.ready&&e.terrainReady&&!e.gpuPending?.size&&e.tile.kind==='trees').length,
       customHouses:[...entries.values()].reduce((n,e)=>n+(e.customModels||[]).filter(m=>m.ready).length,0),
       selectedTiles:selected.length,preparing:Boolean(busy),stage,completed,cached,failures,error:error||terrainStatus?.error||'',shaders:warmup.status,houseAppearance:{...appearance},terrain:terrainStatus};},
-    dispose(){disposed=true;stop();warmup.dispose();textures.dispose();},
+    dispose(){disposed=true;stop();warmup.dispose();overrides.dispose();},
   };
 }

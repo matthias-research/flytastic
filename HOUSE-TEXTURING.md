@@ -1,4 +1,4 @@
-> Archived workflow: photo uploads, surface painting and UV editing are disabled. See [the house appearance controls](README.md#customize-a-house) for the current workflow. Existing assets remain supported.
+> Archived workflow: photo uploads, surface painting and UV editing are disabled. See [the house appearance controls](README.md#customize-a-house) for the current workflow. Existing files remain stored offline. The application no longer serves or loads them.
 
 # Community house texturing
 

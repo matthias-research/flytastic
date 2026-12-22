@@ -22,7 +22,7 @@ test('real-building preview reconstructs the complete house with cached and fres
   const tile={url:'https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/v1/20260520/fixture.b3dm',frame:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],upAxis:'Z'};
   for(const hit of [true,false]){
     cached=hit;result=undefined;
-    await self.onmessage({data:{type:'extract',id:1,tile,part:1,feature:0,buffer,texture:{preview:true}}});
+    await self.onmessage({data:{type:'extract',id:1,tile,part:1,feature:0,buffer,modelOptions:{preview:true}}});
     assert.equal(result.error,undefined,result.error);assert.equal(result.house.mesh.length,2);assert.equal(result.house.uvs,undefined);
     assert.deepEqual(result.source.members,[{part:0,feature:0},{part:1,feature:0}]);assert.deepEqual(result.style,facadeStyle(uuid,1));
     assert.deepEqual(result.house.mesh[0].roofColor,hit?[183,95,61]:[177,85,49]);assert.equal(result.house.mesh[1].roofColor,null);

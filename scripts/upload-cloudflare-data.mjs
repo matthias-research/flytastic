@@ -1,4 +1,4 @@
-import {mkdir,readFile,writeFile,open,stat,readdir,unlink} from 'node:fs/promises';
+import {mkdir,readFile,writeFile,open,stat,unlink} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
@@ -15,7 +15,6 @@ for(const pack of catalog) {
   for(let offset=0,part=0;offset<size;offset+=pack.chunkSize,part++)jobs.push({key:`original/${pack.name}/${part}`,file,offset,length:Math.min(pack.chunkSize,size-offset)});
 }
 for(const name of ['elev100.dat','elevtree.dat'])jobs.push({key:'original/'+name,file:path.join(root,'models/original/GEODAT',name)});
-for(const name of await readdir(path.join(root,'.local/house-textures/assets')))if(/^[a-f0-9]{64}\.jpeg$/.test(name))jobs.push({key:'textures/assets/'+name,file:path.join(root,'.local/house-textures/assets',name)});
 for(const [index,job]of jobs.entries()) {
   let bytes;
   if(job.length!==undefined){const handle=await open(job.file);try{bytes=Buffer.alloc(job.length);const {bytesRead}=await handle.read(bytes,0,bytes.length,job.offset);if(bytesRead!==bytes.length)throw Error('Short archive read');}finally{await handle.close();}}
@@ -31,4 +30,4 @@ for(const [index,job]of jobs.entries()) {
   uploaded[job.key]=checksum;await writeFile(manifestPath,JSON.stringify(uploaded,null,2));await unlink(chunkPath);
   console.log(`Uploaded ${index+1}/${jobs.length}: ${job.key}`);
 }
-console.log('Landscape and texture assets are uploaded. Local originals were retained.');
+console.log('Landscape assets are uploaded. Local originals were retained.');

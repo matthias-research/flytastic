@@ -1,6 +1,6 @@
 import {createSceneryShader} from './near-detail.js';
 import {createDetailShaderWarmup} from './near-detail-shaders.js';
-import {createHouseTextures} from './house-textures.js';
+import {createHouseOverrides} from './house-overrides.js';
 import {resolveHouseMembers,sameHouseTile} from './house-source.js';
 import {buildingTileset,supplementalBuildings} from './near-detail-policy.js';
 
@@ -56,13 +56,13 @@ export function createViewDetail(C,viewer,{enabled=true,materialDetail=true}={})
     const shader=createSceneryShader(C,kind,appearance,undefined,record,materialDetail,true);
     shader.setUniform('u_ready',1);shader.setUniform('u_age',1);shader.setUniform('u_layerOpacity',visible?1:0);shader.setUniform('u_cameraRadius',radius);return shader;
   }
-  const textures=createHouseTextures(C,viewer,record=>shaderFor('textured',record),warmup);
+  const overrides=createHouseOverrides(C,viewer,record=>shaderFor('customHouse',record),warmup);
   function shaders(){return [...roots.map(r=>r.shader),...[...entries.values()].flatMap(e=>(e.customModels||[]).map(m=>m.shader))].filter(s=>s&&!s.isDestroyed());}
   const inRadius=tile=>!radius||C.Cartesian3.distance(viewer.camera.positionWC,tile.boundingSphere.center)-tile.boundingSphere.radius<=radius;
   function drop(tile){
     const entry=entries.get(tile);if(!entry)return;entry.dead=true;
     if(busy===entry){worker?.postMessage({type:'cancel'});busy=undefined;}
-    textures.drop(entry);for(const detach of entry.detachModels)detach();entries.delete(tile);
+    overrides.drop(entry);for(const detach of entry.detachModels)detach();entries.delete(tile);
   }
   function startWorker(){
     if(worker||performance.now()<retryAt)return;
@@ -171,7 +171,7 @@ export function createViewDetail(C,viewer,{enabled=true,materialDetail=true}={})
           }
           if(entry.part===entry.parts.length){entry.colors=undefined;entry.ready=true;}
         }
-        if(entry.ready&&entry.tile.kind==='houses'&&!entry.customStarted)textures.attach(entry).catch(e=>console.warn(e));
+        if(entry.ready&&entry.tile.kind==='houses'&&!entry.customStarted)overrides.attach(entry).catch(e=>console.warn(e));
         for(const owned of entry.customModels)if(!owned.shader.isDestroyed()){owned.shader.setUniform('u_ready',owned.ready?1:0);owned.shader.setUniform('u_age',1);}
       }
       if(worker&&!busy){
@@ -196,7 +196,7 @@ export function createViewDetail(C,viewer,{enabled=true,materialDetail=true}={})
     dispose(){
       if(disposed)return;disposed=true;worker?.terminate();worker=undefined;
       for(const tile of [...entries.keys()])drop(tile);
-      treeDetail?.dispose();textures.dispose();warmup.dispose();
+      treeDetail?.dispose();overrides.dispose();warmup.dispose();
       for(const root of roots){root.removeLoad?.();root.removeUnload?.();root.removeVisible?.();root.removeFailure?.();if(root.tileset&&!root.tileset.isDestroyed())viewer.scene.primitives.remove(root.tileset);if(!root.shader.isDestroyed())root.shader.destroy();if(!root.ibl.isDestroyed())root.ibl.destroy();}
     },
   };

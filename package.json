@@ -20,7 +20,6 @@
     "test:walk": "node scripts/check-walk.mjs",
     "test:trees": "node scripts/check-tree-detail.mjs",
     "test:house-appearance": "node scripts/check-house-appearance.mjs",
-    "measure:house-atlas": "node scripts/measure-house-atlas.mjs",
     "test:flight": "node scripts/check-flight.mjs",
     "measure:detail": "node scripts/measure-near-detail.mjs"
   },
@@ -30,8 +29,7 @@
   "dependencies": {
     "cesium": "1.146.0",
     "draco3d": "1.5.9",
-    "geotiff": "2.1.3",
-    "xatlas-wasm": "0.2.0"
+    "geotiff": "2.1.3"
   },
   "devDependencies": {
     "playwright": "1.56.1",

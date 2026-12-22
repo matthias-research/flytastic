@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdtemp,mkdir,readdir} from 'node:fs/promises';
+import {mkdtemp,mkdir,readdir,writeFile,readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {appearanceKey,validateAppearance} from '../public/house-appearance.js';
 import {createHouseStore} from '../lib/house-store.mjs';
@@ -27,21 +27,46 @@ test('appearance identity follows the building UUID across source revisions',()=
   for(const windows of ['false',0,null])assert.throws(()=>validateAppearance({windows}));
 });
 
+test('startup retains existing appearance settings without opening or modifying archived records',async()=>{
+  await mkdir('.local',{recursive:true});
+  const directory=await mkdtemp(path.resolve('.local/appearance-test-'));
+  const legacy='a'.repeat(64);
+  const index=JSON.stringify({[legacy]:{id:legacy,source,latest:1},[id]:{id,source,appearance:true,latest:1}});
+  const draft={revision:1,appearance:settings,colors:{},atlas:null,house:null};
+  await writeFile(path.join(directory,'index.json'),index);
+  await writeFile(path.join(directory,id+'.json'),JSON.stringify({source,id,draft,rendered:draft}));
+  await writeFile(path.join(directory,legacy+'.json'),'Archived, not a JSON document');
+  await mkdir(path.join(directory,'assets'));
+  const jpeg=path.join(directory,'assets',legacy+'.jpeg');
+  await writeFile(jpeg,'archived');
+  const handler=createHouseStore(directory,{ownerKey:'test-key'});
+  const get=path=>callHouseStore(handler,new Request('http://localhost/api/house-appearance'+path));
+  assert.deepEqual((await (await get('')).json()).map(item=>item.id),[id]);
+  assert.deepEqual((await (await get('/'+id)).json()).appearance,settings);
+  assert.equal(await (await get('/'+legacy)).json(),null);
+  for(const route of ['/photos','/photos/'+legacy+'/abc','/assets/'+legacy+'.jpeg','/assets/'+legacy+'.png','/preparation/'+legacy]){
+    assert.equal((await get(route)).status,410);
+  }
+  assert.equal(await readFile(path.join(directory,'index.json'),'utf8'),index);
+  assert.equal(await readFile(jpeg,'utf8'),'archived');
+  assert.equal(await readFile(path.join(directory,legacy+'.json'),'utf8'),'Archived, not a JSON document');
+});
+
 for(const cloud of [false,true])test(`appearance save, review and reset need no layout or assets (${cloud?'cloud':'disk'})`,async()=>{
   await mkdir('.local',{recursive:true});const directory=await mkdtemp(path.resolve('.local/appearance-test-'));
-  const files=new Map(),objects=new Map();
-  const storage=cloud?createCloudStorage({get:async k=>files.get(k),put:async(k,v)=>files.set(k,v),delete:async k=>files.delete(k),list:async({prefix})=>new Map([...files].filter(([k])=>k.startsWith(prefix)))},{get:async k=>objects.has(k)?{arrayBuffer:async()=>objects.get(k)}:null,put:async(k,v)=>objects.set(k,Buffer.from(v)),delete:async k=>objects.delete(k)}):undefined;
+  const files=new Map();
+  const storage=cloud?createCloudStorage({get:async k=>files.get(k),put:async(k,v)=>files.set(k,v),delete:async k=>files.delete(k)}):undefined;
   const start=()=>createHouseStore(cloud?'/textures':directory,{ownerKey:'test-key',...(storage?{storage}:{})});
   let handler=start(),cookie='';
   async function send(route='',data,owner=false){
-    const response=await callHouseStore(handler,new Request('http://localhost/api/house-textures'+route,{...(data===undefined?{}:{method:'POST',body:JSON.stringify(data)}),headers:{...(data===undefined?{}:{'Content-Type':'application/json'}),...(owner?{Cookie:cookie}:{})}}));
+    const response=await callHouseStore(handler,new Request('http://localhost/api/house-appearance'+route,{...(data===undefined?{}:{method:'POST',body:JSON.stringify(data)}),headers:{...(data===undefined?{}:{'Content-Type':'application/json'}),...(owner?{Cookie:cookie}:{})}}));
     if(response.headers.get('set-cookie'))cookie=response.headers.get('set-cookie').split(';')[0];
     return {status:response.status,body:await response.json()};
   }
   for(const [route,data] of [['/prepare',{source}],['/photos',{source,image:'x'}],[`/${id}/layout`,{source}],[`/${id}/save`,{source,colors:{},baseRevision:0}]])assert.equal((await send(route,data)).status,410);
   for(const appearance of [null,[],{windowWidth:9},{unknown:true}])assert.equal((await send(`/${id}/save`,{source,baseRevision:0,appearance})).status,400);
   assert.equal((await send(`/${id}/save`,{source,baseRevision:0,appearance:settings,atlas:'x'})).status,400);
-  let saved=await send(`/${id}/save`,{source,baseRevision:0,appearance:settings});assert.equal(saved.status,200);assert.equal(saved.body.house,null);assert.equal(saved.body.atlas,null);
+  let saved=await send(`/${id}/save`,{source,baseRevision:0,appearance:settings});assert.equal(saved.status,200);assert.equal(saved.body.house,undefined);assert.equal(saved.body.atlas,undefined);
   assert.deepEqual(saved.body.appearance,settings);assert.equal((await send()).body[0].appearance,true);
   assert.equal((await send(`/${id}/save`,{source,baseRevision:0,appearance:{}})).status,409);
   assert.equal((await send(`/${id}/publish`,{baseRevision:1,revision:1})).status,403);
@@ -54,5 +79,5 @@ for(const cloud of [false,true])test(`appearance save, review and reset need no 
   // Reloading the storage adapter must retain the settings and conflict revision.
   handler=start();assert.deepEqual((await send(`/${id}`)).body.appearance,settings);
   assert.equal((await send(`/${id}`)).body.latest,3);
-  if(cloud)assert.equal(objects.size,0);else assert.deepEqual((await readdir(directory)).sort(),[`${id}.json`,'index.json'].sort());
+  if(cloud)assert.deepEqual([...files.keys()].sort(),[`file:${id}.json`,'file:appearances.json'].sort());else assert.deepEqual((await readdir(directory)).sort(),[`${id}.json`,'appearances.json'].sort());
 });

@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {facadeStyle,wallGrid,customWallGrid} from '../public/building-appearance.js';
-import {faceColorPixels} from '../public/house-colors.js';
-import {faceColorKey,prepareHouse} from '../public/house-geometry.js';
+import {prepareHouse,houseGlb} from '../public/house-model.js';
 import {createDetailShaderWarmup} from '../public/near-detail-shaders.js';
 import {buildingSamples} from '../public/near-detail-models.js';
 import {identity} from '../public/near-detail-policy.js';
@@ -52,7 +51,7 @@ test('church windows span one row up to the eave in scenery and edited houses, w
     await buildingSamples(buffer,identity(),null,'Z',undefined,undefined,facades);
     const map=facades.parts[0];
     const triangles=await buildingSamples(buffer,identity(),null,'Z',{part:0,feature:0,roofs:{}});
-    const model=prepareHouse(triangles,undefined,{pack:false});
+    const model=prepareHouse(triangles);
     assert.deepEqual(customWallGrid(model,style).pixels,map.pixels,objectType);
     if(objectType==='Sakraler Turm'){
       assert.ok(map.pixels.slice(4).every(x=>x===0));
@@ -110,26 +109,26 @@ test('window spacing changes columns independently of floors and supports one ce
   assert.equal(cell(create(0,1,narrow),2)[0],1,'Explicit spacing also works on narrow walls');
 });
 
-test('custom scenery keeps sampled roofs and explicit paint, including paint matching a default color',()=>{
+test('custom scenery stores sampled roofs and wall flags without images, UVs or face IDs',async()=>{
   const enu=([x,y,z])=>[6378137+z,x,y];
   const model=prepareHouse([
     {points:wall.slice(0,3).map(enu),roofColor:null},
     {points:wall.slice(3).map(enu),roofColor:null},
     {points:[[0,0,9],[12,0,9],[0,8,12]].map(enu),roofColor:[183,95,61]},
     {points:[[12,0,0],[12,8,0],[12,0,9]].map(enu),roofColor:null},
-  ],undefined,{pack:false});
-  const [first,roof,last]=model.faces;
-  const key=f=>faceColorKey(model,f);
-  const colors={[key(last)]:'#a6a194'};
-  const pixels=faceColorPixels(model,colors);
-  assert.equal(pixels[3],0,'only the unpainted wall gets a generated base');
-  assert.deepEqual([...pixels.slice(4,12)],[183,95,61,255,166,161,148,255]);
+  ]);
+  const data=await houseGlb(model).arrayBuffer(),view=new DataView(data);
+  const length=view.getUint32(12,true);
+  const gltf=JSON.parse(new TextDecoder().decode(new Uint8Array(data,20,length)));
+  assert.deepEqual(gltf.meshes[0].primitives[0].attributes,{POSITION:0,NORMAL:1,_ROOF:2});
+  assert.equal(gltf.images,undefined);
+  const roofs=new Float32Array(data,28+length+gltf.bufferViews[2].byteOffset);
+  assert.deepEqual(Array.from(roofs.slice(0,4)),[0,0,0,0]);
+  assert.deepEqual(Array.from(roofs.slice(24,28),v=>Math.round(v*255)),[183,95,61,255]);
   const custom=customWallGrid(model,style);
   assert.deepEqual(custom.pixels.slice(0,28),grid(wall).pixels);
   assert.deepEqual(cell(custom,6),[0,-128]);
-  const changed=faceColorPixels(model,{...colors,[key(first)]:'#123456',[key(roof)]:'#789abc'});
-  assert.deepEqual([...changed.slice(0,8)],[18,52,86,255,120,154,188,255]);
-  assert.deepEqual(colors,{[key(last)]:'#a6a194'});
+
 });
 
 test('each resident part gets its own window data even when the geometry arrives first',()=>{

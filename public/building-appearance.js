@@ -1,5 +1,4 @@
 import {buildingUuid} from './house-source.js';
-import {surfaceKind} from './house-geometry.js';
 
 // One deterministic, seamless texture shared by all detailed buildings.
 let noisePixels;
@@ -233,15 +232,13 @@ export function wallGrid(styles,positions,ids,indices,matrix,{windowSpacing,chur
   return result;
 }
 
-// Replacement GLBs are unindexed in face/member order. Reconstruct the
-// same wall grid independently of UV seams and the user's paint selection.
+// Match the unindexed vertex order used by houseGlb.
 export function customWallGrid(house,style,appearance){
   const positions=new Float32Array(house.mesh.length*9),indices=[];
   let vertex=0,churchType;
-  for(const face of house.faces)for(const index of face.members){
-    const triangle=house.mesh[index];
+  for(const triangle of house.mesh){
     if(triangle.churchType==='church')churchType='church';
-    const wall=triangle.churchType!=='tower'&&(triangle.roofColor===null||(triangle.roofColor===undefined&&surfaceKind(house,face)==='wall'));
+    const wall=triangle.churchType!=='tower'&&triangle.roofColor===null;
     for(const point of triangle.points){
       if(wall)indices.push(vertex);
       positions.set(point,vertex*3);vertex++;

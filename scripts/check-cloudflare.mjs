@@ -14,7 +14,7 @@ try {
   const home=await harness.fetch(new URL('/',url));assert.equal(home.status,200);assert.match(await home.text(),/Flytastic/);
   let guest='',owner='';
   const send=async(route='',data,{asOwner=false,headers={}}={})=>{
-    const response=await harness.fetch(new URL('/api/house-textures'+route,url),{
+    const response=await harness.fetch(new URL('/api/house-appearance'+route,url),{
       ...(data===undefined?{}:{method:'POST',body:JSON.stringify(data)}),
       headers:{...(data===undefined?{}:{'content-type':'application/json'}),Cookie:[guest,asOwner?owner:''].filter(Boolean).join('; '),...headers},
     });
@@ -22,16 +22,22 @@ try {
     if(result.cookie){if(result.cookie.startsWith('__Host-flytastic_guest='))guest=result.cookie.split(';')[0];else owner=result.cookie.split(';')[0];}
     return result;
   };
+  for(const path of ['/house-photos.js','/house-atlas.js','/house-views.js','/house-textures.js','/vendor/xatlas/xatlas.wasm']){
+    assert.equal((await harness.fetch(new URL(path,url))).status,404,path);
+  }
+  for(const path of ['/api/house-textures','/api/house-textures/photos','/api/house-textures/assets/'+'0'.repeat(64)+'.jpeg']){
+    assert.equal((await harness.fetch(new URL(path,url))).status,410,path);
+  }
   const models=await(await harness.fetch(new URL('/api/models',url))).json();assert.ok(models.every(model=>model.available));
   const session=await send('/session');assert.equal(session.status,200);assert.equal(session.body.preparation,undefined);assert.match(session.cookie,/HttpOnly; Secure; SameSite=Lax/);
   const source={tile:{url:'https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/v1/20260520/demo.b3dm',frame:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],upAxis:'Z'},part:0,feature:1};
   const id=createHash('sha256').update(appearanceKey(source)).digest('hex');
-  for(const route of ['/prepare','/photos',`/${id}/layout`])assert.equal((await send(route,{source})).status,410);
+  for(const route of ['/prepare','/photos','/owner/import',`/${id}/layout`])assert.equal((await send(route,{source})).status,410);
   assert.equal((await send(`/${id}/save`,{source,colors:{},baseRevision:0})).status,410);
   const appearance={roofColor:'#994422',wallColor:'#f2e4c4',windows:false,windowWidthRatio:1,windowHeightRatio:0.8,windowSpacing:0,shutters:true,shutterColor:'#226644'};
   const save=(baseRevision,appearance,options)=>send(`/${id}/save`,{source,appearance,baseRevision},options);
   let saved=await save(0,appearance);assert.equal(saved.status,200,JSON.stringify(saved.body));
-  assert.deepEqual(saved.body.appearance,appearance);assert.equal(saved.body.house,null);assert.equal(saved.body.atlas,null);
+  assert.deepEqual(saved.body.appearance,appearance);assert.equal(saved.body.house,undefined);assert.equal(saved.body.atlas,undefined);
   assert.equal((await send(`/${id}/publish`,{revision:1,baseRevision:1})).status,403);
   assert.equal((await send('/owner/login',{key:'wrong'})).status,401);
   assert.equal((await send('/owner/login',{key:ownerKey})).status,200);
@@ -65,8 +71,10 @@ try {
   assert.equal(await page.evaluate(()=>window.houseWorkshop.state.house.uvs),undefined);
   await page.locator('#window-width').fill('75');await page.locator('#window-spacing').fill('20');await page.locator('#window-height').fill('80');await page.locator('#shutters').check();
   await page.locator('#windows').uncheck();
-  await page.click('#save');await page.waitForFunction(()=>!window.houseWorkshop.state.dirty);
-  await page.reload();await page.waitForFunction(()=>window.houseWorkshop?.state.views.modelReady,null,{timeout:60000});
+  await page.getByRole('button',{name:'OK',exact:true}).click();
+  await page.waitForURL(new URL('/?model=swisstopo&detail=1',url).href);
+  await page.goto(new URL('/house-editor.html?demo=1',url).href);
+  await page.waitForFunction(()=>window.houseWorkshop?.state.views.modelReady,null,{timeout:60000});
   assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.appearance),{windowWidthRatio:0.75,windowSpacing:0,windowHeightRatio:0.8,shutters:true,windows:false});
   assert.equal(await page.locator('#windows').isChecked(),false);
   assert.deepEqual(errors,[]);

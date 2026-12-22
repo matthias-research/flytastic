@@ -7,7 +7,7 @@ export function treeDetailRadius(value){
 export const TILE_DETAIL = Object.freeze({level:16,groupLevel:15,maxGroups:2,maxSources:128});
 export function regionsOverlap(a,b) {return a[0]<=b[2]&&a[2]>=b[0]&&a[1]<=b[3]&&a[3]>=b[1];}
 
-// Saved paint, textures and photos refer to specific tiles and feature IDs.
+// Saved settings for buildings without UUIDs use the source tile and feature ID.
 // Keep the original publication and supplement only gaps in its coverage.
 const buildings='https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/v1/';
 export const buildingTileset=buildings+'20260520/tileset.json';
