@@ -1,7 +1,9 @@
 import {DETAIL,buildingTileset,supplementalBuildings,completeTileCoverage,regionDistance,regionInView,regionsOverlap,identity,multiply} from './near-detail-policy.js';
-import {treeSamples,treeTransforms,buildingSamples,absoluteTreeModels,resolveBuildingSource} from './near-detail-models.js';
+import {treeSamples,treeTransforms,buildingSamples,absoluteTreeModels,resolveBuildingSource,tileParts} from './near-detail-models.js';
+import {facadeStyle} from './building-appearance.js';
 import {PHOTO_URL,PHOTO_LEVEL,photoPixel,canopyColor,treePhotoColor} from './tree-photo-colors.js';
 import {loadVendorModule} from './vendor-modules.js';
+import {sourceMembers} from './house-source.js';
 
 const SOURCES={
   houses:buildingTileset,
@@ -140,6 +142,13 @@ self.onmessage=async({data})=>{
     try {
       if(!data.tile.url.startsWith('https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/'))throw Error('Unexpected building source');
       const buffer=data.buffer||await response(data.tile.url,undefined,16*1024*1024);
+      if(data.texture?.preview){
+        const source=resolveBuildingSource(buffer,data),members=sourceMembers(source);
+        const {colors}=await colorsFor({...data.tile,kind:'houses'},buffer,AbortSignal.timeout(45000));
+        data.texture.roofs=Object.fromEntries(members.map(m=>[m.part+':'+m.feature,colors[m.part].slice(m.feature*3,m.feature*3+3)]));
+        const props=tileParts(buffer)[source.part].properties,f=source.feature;
+        data.texture.style=facadeStyle(props.UUID?.[f]||props['gml:id']?.[f],props.EGID?.[f]||`${data.tile.url}:${source.part}:${f}`);
+      }
       const triangles=await buildingSamples(buffer,data.tile.frame,draco,data.tile.upAxis,{part:data.part,feature:data.feature,roofs:data.texture?.roofs});
       if(data.texture){
         // Assemble large custom models here. Only the final binary and colour
@@ -149,10 +158,11 @@ self.onmessage=async({data})=>{
         const {packGlb}=await import('./house-export.js');
         const {faceColorPixels}=await import('./house-colors.js');
         const {customWallGrid}=await import('./building-appearance.js');
-        const {house,colors,atlas,style}=data.texture;
+        const {house,colors,atlas,style,appearance}=data.texture;
         const model=house?expandHouse(house,triangles):prepareHouse(triangles,undefined,{pack:false});
+        if(data.texture.preview){self.postMessage({type:'extracted',id:data.id,house:model,style,source:resolveBuildingSource(buffer,data)});return;}
         const bytes=packGlb(houseGeometry(model,atlas,{colors})),pixels=faceColorPixels(model,colors);
-        const facade=customWallGrid(model,style);
+        const facade=customWallGrid(model,style,appearance);
         const glb=new Blob([bytes],{type:'model/gltf-binary'});
         self.postMessage({type:'extracted',id:data.id,house:{origin:model.origin,glb,pixels,facade}},[pixels.buffer,facade.pixels.buffer]);
         return;

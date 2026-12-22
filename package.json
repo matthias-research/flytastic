@@ -19,10 +19,7 @@
     "test:house-numbers": "node scripts/check-house-numbers.mjs",
     "test:walk": "node scripts/check-walk.mjs",
     "test:trees": "node scripts/check-tree-detail.mjs",
-    "test:house-textures": "node scripts/check-house-textures.mjs",
-    "test:house-colors": "node scripts/check-house-colors.mjs",
-    "test:house-photos": "node scripts/check-house-photos.mjs",
-    "test:house-export": "node scripts/check-house-export.mjs",
+    "test:house-appearance": "node scripts/check-house-appearance.mjs",
     "measure:house-atlas": "node scripts/measure-house-atlas.mjs",
     "test:flight": "node scripts/check-flight.mjs",
     "measure:detail": "node scripts/measure-near-detail.mjs"

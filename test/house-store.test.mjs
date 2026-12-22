@@ -16,7 +16,7 @@ const triangles=[{points:[[0,0,0],[3,0,0],[0,4,0]],color:[.6,.6,.6]}],house=comp
 const png=(size=4096,marker=1)=>{const bytes=Buffer.alloc(34);Buffer.from('89504e470d0a1a0a','hex').copy(bytes);bytes.writeUInt32BE(13,8);bytes.write('IHDR',12);bytes.writeUInt32BE(size,16);bytes.writeUInt32BE(size,20);bytes[24]=8;bytes[25]=6;bytes[33]=marker;return bytes;};
 async function setup(t,directory,options={}) {
   await mkdir('.local',{recursive:true});directory||=await mkdtemp(path.resolve('.local/house-store-test-'));
-  const handler=createHouseStore(directory,{ownerKey:'test-owner-key',...options}),server=http.createServer((req,res)=>handler(req,res,new URL(req.url,'http://localhost')));
+  const handler=createHouseStore(directory,{ownerKey:'test-owner-key',legacyEditing:true,...options}),server=http.createServer((req,res)=>handler(req,res,new URL(req.url,'http://localhost')));
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));
   let cookie='';const send=async(route='',data,owner=false,headers={})=>{const r=await fetch(`http://127.0.0.1:${server.address().port}/api/house-textures${route}`,data===undefined?{headers:{...(owner?{Cookie:cookie}:{}),...headers}}:{method:'POST',headers:{'Content-Type':'application/json',...(owner?{Cookie:cookie}:{}),...headers},body:JSON.stringify(data)});const body=await r.json();if(r.headers.get('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];return {status:r.status,body,setCookie:r.headers.get('set-cookie')};};
   return {directory,send};

@@ -40,7 +40,7 @@ try {
   }
   await page.goto(base+'/house-editor.html?demo=1');
   await page.waitForFunction(()=>window.houseWorkshop?.state.views.modelReady,null,{timeout:90000});
-  assert.equal(await page.locator('#faces option').count(),6);assert.equal(await page.evaluate(()=>window.houseWorkshop.state.house.version),3);
+  assert.equal(await page.locator('#parameters').isVisible(),true);assert.equal(await page.evaluate(()=>window.houseWorkshop.state.house.version),4);
   await page.screenshot({path:'.local/deployment-check/editor.png'});
   assert.deepEqual(errors,[]);console.log('Live browser preparation and editor preview passed.');
 }finally{await browser.close();}

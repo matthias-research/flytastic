@@ -31,10 +31,10 @@ try {
   await page.dispatchEvent('#house-texture','click',{detail:1});
   assert.ok(!page.url().includes('house-editor'),'The selection tap cannot open the editor');
   await page.dispatchEvent('#house-dismiss','click',{detail:1});assert.equal(await page.locator('#house-card').isVisible(),true,'Selection click cannot dismiss the new card either');
-  const chooser=page.waitForEvent('filechooser');await page.locator('#house-photo-add').tap();await(await chooser).setFiles([]);
+  assert.equal(await page.locator('#house-photo-add,#house-photo-capture,#house-photos').count(),0,'Retired photo controls are absent');
   await page.locator('#house-texture').tap();await page.waitForURL('**/house-editor.html*');
   assert.equal(await page.title(),'Texture editor reached','A separate tap still opens the editor');
   await page.goBack();await page.waitForFunction(()=>window.flytastic?.ready,null,{timeout:45000});await page.evaluate(()=>window.testHouseSelection());
   await page.touchscreen.tap(180,320);await page.locator('#house-texture').focus();await page.keyboard.press('Enter');await page.waitForURL('**/house-editor.html*');
-  assert.deepEqual(errors,[]);console.log('Phone house menu checks passed: selection click is ignored, separate photo and texture taps work, keyboard activation works.');
+  assert.deepEqual(errors,[]);console.log('Phone house menu checks passed: selection click is ignored, appearance action requires a separate tap, keyboard activation works, retired photo controls are absent.');
 }catch(e){console.error(logs);throw e;}finally{await browser?.close();server.kill();}

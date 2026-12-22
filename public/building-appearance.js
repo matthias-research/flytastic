@@ -1,4 +1,5 @@
 import {buildingUuid} from './house-source.js';
+import {surfaceKind} from './house-geometry.js';
 
 // One deterministic, seamless texture shared by all detailed buildings.
 let noisePixels;
@@ -100,19 +101,27 @@ export function facadeStyle(identity,fallback){
   return [color>>16,(color>>8)&255,color&255,(seed>>>8)&255];
 }
 
+export const CHURCH_WINDOW_HEIGHT=0.85;
+
 // One RGBA8 texel per feature followed by one per indexed wall vertex.
 // The latter stores two fixed-point coordinates in window cells. A zero
 // texel disables windows (tiny walls, trim and unsupported primitives).
-export function facadePixels(styles,vertices){
+export function facadePixels(styles,vertices,churches=[]){
   const size=styles.length+vertices;
   const width=Math.min(size,1024)||1,height=Math.ceil(size/width)||1;
   const pixels=new Uint8Array(width*height*4);
-  styles.forEach((style,i)=>pixels.set(style,4*i));
+  styles.forEach((style,i)=>{
+    pixels.set(style,4*i);
+    // Every plaster color has red >= 128. Clear its high bit to mark a
+    // church for the shader without losing color or the per-house seed.
+    if(churches[i]==='church')pixels[4*i]&=127;
+  });
   return {width,height,pixels};
 }
-function grid(width,height,variant){
-  if(width<2.6||height<2.65)return;
-  const columns=Math.max(1,Math.round(width/(2.45+(variant%5)*.14)));
+const automaticWallWidth=2.6;
+function grid(width,height,variant,spacing){
+  if(height<2.65)return;
+  const columns=spacing===0?1:Math.max(1,Math.round(width/(spacing??(2.45+(variant%5)*.14))));
   const floors=Math.max(1,Math.round(height/3.2));
   if(columns>250||floors>125)return;
   return [columns/width,floors/height];
@@ -143,9 +152,9 @@ function localPositions(points,m){
 // Recover the wall runs from the vertical triangles. Draco can split a
 // single planar wall into many disconnected vertices with identical positions.
 // Use the same projection across the run so there is no diagonal seam.
-export function wallGrid(styles,positions,ids,indices,matrix){
-  const result=facadePixels(styles,positions.length/3),p=localPositions(positions,matrix);
-  const corners=new Map(),runs=[];
+export function wallGrid(styles,positions,ids,indices,matrix,{windowSpacing,churches=[]}={}){
+  const result=facadePixels(styles,positions.length/3,churches),p=localPositions(positions,matrix);
+  const corners=new Map(),runs=[],churchesById=new Map();
   // Join touching, coplanar triangles, even if they arrive in separate
   // strips. Rounding each triangle's plane independently splits diagonals.
   function root(run){
@@ -169,7 +178,7 @@ export function wallGrid(styles,positions,ids,indices,matrix){
   }
   for(let i=0;i<indices.length;i+=3){
     const j=indices[i]*3,k=indices[i+1]*3,l=indices[i+2]*3,id=Math.round(ids[indices[i]]);
-    if(!styles[id])continue;
+    if(!styles[id]||churches[id]==='tower')continue;
     const x=p[k]-p[j],y=p[k+1]-p[j+1],z=p[k+2]-p[j+2];
     const X=p[l]-p[j],Y=p[l+1]-p[j+1],Z=p[l+2]-p[j+2];
     const nx=y*Z-z*Y,ny=z*X-x*Z,nz=x*Y-y*X,len=Math.hypot(nx,ny);
@@ -177,6 +186,10 @@ export function wallGrid(styles,positions,ids,indices,matrix){
     const run={id,dx:-ny/len,dy:nx/len,vertices:[j,k,l]};
     runs.push(run);
     join(join(join(run,j),k),l);
+  }
+  function project({dx,dy,vertices},left,top,sx,sy){
+    for(const i of vertices)put(result.pixels,styles.length+i/3,
+      (dx*p[i]+dy*p[i+1]-left)*sx,(top-p[i+2])*sy);
   }
   for(const run of runs){
     if(run.parent)continue;
@@ -186,7 +199,7 @@ export function wallGrid(styles,positions,ids,indices,matrix){
       const u=dx*p[i]+dy*p[i+1];
       left=Math.min(left,u);right=Math.max(right,u);bottom=Math.min(bottom,p[i+2]);
     }
-    if(right-left<2.6)continue;
+    if(right-left<(windowSpacing===undefined?automaticWallWidth:0.5))continue;
     // Start the first row below the lower eave, away from gable slopes.
     let l=bottom,r=bottom;
     for(const i of vertices){
@@ -195,28 +208,47 @@ export function wallGrid(styles,positions,ids,indices,matrix){
       if(right-u<.15)r=Math.max(r,p[i+2]);
     }
     const top=Math.min(l,r);
-    const scale=grid(right-left,top-bottom,styles[id][3]);
+    const scale=grid(right-left,top-bottom,styles[id][3],windowSpacing);
     if(!scale)continue;
-    for(const i of vertices)put(result.pixels,styles.length+i/3,
-      (dx*p[i]+dy*p[i+1]-left)*scale[0],(top-p[i+2])*scale[1]);
+    if(churches[id]==='church'){
+      // Use the lowest eave of the building's window-bearing walls, even
+      // when an adjoining tower or gable continues far above the roof.
+      if(!churchesById.has(id))churchesById.set(id,[]);
+      churchesById.get(id).push({run,left,bottom,top,width:right-left,sx:scale[0]});
+    }else project(run,left,top,scale[0],scale[1]);
+  }
+  for(const walls of churchesById.values()){
+    // Explicit spacing also enables narrow strips. Keep those from
+    // moving the entire row when the user adjusts the horizontal slider.
+    const mainWalls=walls.filter(w=>w.width>=automaticWallWidth);
+    let base=Infinity,eave=Infinity;
+    for(const wall of mainWalls.length?mainWalls:walls){
+      base=Math.min(base,wall.bottom);
+      eave=Math.min(eave,wall.top);
+    }
+    for(const {run,left,bottom,sx} of walls){
+      if(bottom<eave)project(run,left,eave,sx,1/(eave-base));
+    }
   }
   return result;
 }
 
 // Replacement GLBs are unindexed in face/member order. Reconstruct the
 // same wall grid independently of UV seams and the user's paint selection.
-export function customWallGrid(house,style){
+export function customWallGrid(house,style,appearance){
   const positions=new Float32Array(house.mesh.length*9),indices=[];
-  let vertex=0;
+  let vertex=0,churchType;
   for(const face of house.faces)for(const index of face.members){
     const triangle=house.mesh[index];
+    if(triangle.churchType==='church')churchType='church';
+    const wall=triangle.churchType!=='tower'&&(triangle.roofColor===null||(triangle.roofColor===undefined&&surfaceKind(house,face)==='wall'));
     for(const point of triangle.points){
-      if(triangle.roofColor===null)indices.push(vertex);
+      if(wall)indices.push(vertex);
       positions.set(point,vertex*3);vertex++;
     }
   }
   const matrix=[1,0,0,0,0,1,0,0,0,0,1,0,...house.origin,1];
-  return wallGrid([style],positions,new Uint8Array(vertex),indices,matrix);
+  return wallGrid([style],positions,new Uint8Array(vertex),indices,matrix,{windowSpacing:appearance?.windowSpacing,churches:[churchType]});
 }
 
 export function facadeUniform(C,data){
@@ -249,14 +281,36 @@ float windowBox(vec2 p,vec2 radius,vec2 aa){
 vec3 facadeColor(int id,float distanceToEye){
   int width=textureSize(u_facadeMap,0).x;
   vec4 style=texelFetch(u_facadeMap,ivec2(id%width,id/width),0);
+  bool church=style.r<0.5;
+  if(church)style.r+=128.0/255.0;
   vec3 wall=min(style.rgb*u_houseWalls*255.0/vec3(233.0,231.0,226.0),vec3(1.0));
+  wall=mix(wall,u_wallOverride.rgb,u_wallOverride.a);
+  if(u_windows<0.5)return wall;
   // Differentiate the continuous coordinates, before repeating the pattern.
   // Suppress subpixel details on oblique and distant walls during flight.
   vec2 aa=max(fwidth(v_windowCell)*0.55,vec2(0.0004));
   float fade=(1.0-smoothstep(280.0,650.0,distanceToEye))*(1.0-smoothstep(0.10,0.30,max(aa.x,aa.y)));
   if(fade<=0.0||v_windowCell.y<0.0)return wall;
-  vec2 cell=floor(v_windowCell),p=fract(v_windowCell)-vec2(0.5,0.46);
   vec2 halfSize=vec2(1.2*(0.196+0.052*fract(style.a*7.0)),0.226+0.045*fract(style.a*13.0));
+  vec2 coordinates=v_windowCell;
+  float centerY=0.46;
+  if(church){
+    // The church row spans the entire wall below the eave. Start its
+    // recess at the roof edge and leave room for a sill above ground.
+    if(coordinates.y>=1.0)return wall;
+    halfSize.y=(u_windowHeightRatio>=0.0?u_windowHeightRatio:${CHURCH_WINDOW_HEIGHT})*0.5;
+    centerY=0.025+halfSize.y;
+  }else if(u_windowHeightRatio>=0.0){
+    // Start each repeat at the existing window's upper recess. Keep that
+    // edge fixed while the bottom extends down, even across the old cell edge.
+    coordinates.y-=0.46-halfSize.y-0.025;
+    if(coordinates.y<0.0)return wall;
+    halfSize.y=u_windowHeightRatio*0.5;
+    centerY=0.025+halfSize.y;
+  }
+  vec2 cell=floor(coordinates),p=fract(coordinates)-vec2(0.5,centerY);
+  // New widths are a fraction of each cell. Preserve saved multiplier widths.
+  halfSize.x=u_windowWidthRatio>=0.0?u_windowWidthRatio*0.5:min(halfSize.x*u_windowWidth,0.40);
   float recess=windowBox(p,halfSize+0.025,aa);
   float frame=windowBox(p-vec2(0.006,0.011),halfSize,aa);
   float pane=windowBox(p-vec2(0.006,0.011),halfSize-0.029,aa);
@@ -266,6 +320,10 @@ vec3 facadeColor(int id,float distanceToEye){
   vec3 glass=mix(vec3(0.22,0.27,0.29),vec3(0.42,0.49,0.54),variation);
   glass*=1.0-0.22*p.y;
   vec3 color=mix(wall,wall*0.53,recess);
+  float shutterWidth=min(halfSize.x*0.48,max(0.0,0.5-halfSize.x-0.035)*0.5);
+  float shutter=windowBox(vec2(abs(p.x)-(halfSize.x+shutterWidth+0.035),p.y),vec2(shutterWidth,halfSize.y),aa)*u_shutters*smoothstep(0.005,0.02,shutterWidth);
+  float slat=0.88+0.12*smoothstep(0.25,0.65,fract(p.y*36.0));
+  color=mix(color,u_shutterColor*mix(1.0,slat,detail),shutter);
   color=mix(color,mix(wall,vec3(0.92),0.62),frame);
   color=mix(color,glass,pane*(1.0-detail*mullion));
   float sill=windowBox(p-vec2(0.0,halfSize.y+0.025),vec2(halfSize.x+0.046,0.016),aa);

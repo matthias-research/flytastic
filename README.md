@@ -50,102 +50,44 @@ caches. Returning to an already viewed surface avoids rebuilding its heightmaps.
 
 ## Controls
 
-### Photograph a house
+### Customize a house
 
-Choose **Swisstopo**, zoom below 450 m above ground and wait for nearby houses.
-Tap a house, then **Texturieren**. The editor opens in the same tab, with the
-landscape and photograph side by side or stacked in portrait. Select a roof
-or wall on the left; clicking an already selected face removes it. Shift-click
-toggles a face without replacing the other selections. Shift-drag paints selection
-or deselection according to the first face's starting state, without moving the
-camera or resetting alignment. A visible circular brush covers a 20 CSS-pixel
-radius, including tiny visible borders near the pointer and along its path.
-**Select all** selects faces whose
-normal dot viewing direction is below -0.15; **Deselect all** clears selection.
-Selected faces are orange in both panels, and both panels show all visible
-structural edges. Four handles surround the projected bounds of the selected
-faces and disappear when the selection is empty. Adding or removing faces
-updates the handle boundary without moving the shared photo alignment.
-Before user perspective adjustments, the photo outline is centered at exactly
-the left mesh's CSS-pixel size; it is never scaled to fill the photo panel.
-Selection keeps the 3D camera unchanged and the left house stays textured.
+Choose **Swisstopo**, enable houses, select a house, then choose **Haus anpassen**.
+The editor previews the whole building while you adjust roof color, wall color,
+horizontal window spacing, window width, window height, window shutters and shutter color.
+Horizontal spacing remains adjustable, including one window per wall at its maximum.
+Vertical floor spacing stays fixed. Width ranges
+from 10% to 100% of the horizontal spacing. Height ranges from 10% to 100% of
+the storey height, with the top edge held fixed while the bottom grows downward.
+Shutters and sills follow the window height. Shutters disappear as horizontal gaps close.
+**Alles automatisch** clears all overrides. **Fensterläden** is a checkbox. Shutters are procedural surface details, like the windows.
+**Fenster** is checked by default. Unchecking it hides all procedural windows,
+frames, sills and shutters while retaining their settings for when windows are enabled again.
 
-Use **Kamera** or **Datei** to load a photo. Drag the photo to pan, pinch or scroll
-to zoom underneath the fixed house handles, and drag individual handles to adjust
-perspective. Camera rotation and zoom update the mesh at matching pixel size in
-both panels while preserving perspective adjustments, photo pan and zoom.
-Choosing a different face resets its handles, photo pan,
-and zoom; Shift-click and the selection buttons preserve alignment. Already Set
-texture work remains. A divider resizes the panes.
+**Speichern** saves only the appearance parameters and stays in the editor.
+**Verwerfen** leaves unsaved changes behind and returns to the viewer. New
+settings appear when the viewer loads the house again. Contributions require
+no account. Building UUIDs keep settings associated across source tile revisions;
+otherwise settings belong to the selected source tile and feature.
 
-**Set** applies the selected camera-facing faces to a local working texture and stays in
-the editor. Repeat for additional faces or replace a face by setting it again.
-Only visible portions receive photo pixels; other faces and hidden/out-of-photo
-portions retain their texture. The working atlas is kept losslessly in memory
-between Set operations. No contribution is uploaded until **Speichern**.
+Open **Ansicht → Hausänderungen prüfen** for owner review. Drafts appear publicly;
+owner approval retains a trusted fallback. Discard restores the approved settings
+or removes an unapproved contribution. Concurrent saves reject stale revisions.
+Owner access uses `FLYTASTIC_OWNER_KEY`, or the generated `owner-key` in
+`.local/house-textures/`. `FLYTASTIC_TEXTURES` overrides the storage directory.
 
-**Speichern** uploads the staged 4096-square JPEG and the explicitly Set face IDs,
-then exits to the landscape. Adjustments that have not been applied with Set are
-not included. **Verwerfen** restores the cached opening texture and exits without
-writing or overwriting a newer contributor's work. Failed saves retain the local
-working texture in the editor. Trees and other photo occluders are not masked.
+Photo uploads, triangle selection, texture fitting, per-face painting and the
+old editor export controls are disabled. Their write endpoints return HTTP 410.
+Existing saved photo textures and source photos remain stored. Appearance records
+use separate identities and take precedence over legacy textures for that house.
+No texture atlas or UV layout is generated for appearance edits.
 
-Contributors need no account. Select a house and use **Foto hinzufügen** (multiple
-files supported) or **Foto aufnehmen** to save photos for later use on another
-device. **Fotos** opens its shared gallery; **Hausfotos** in the texture editor
-loads a saved photo into alignment. Anyone can view, use, and delete these photos
-without signing in. Deletion requires confirmation and leaves baked textures intact.
-Photos persist independently of texture drafts and review, including houses with
-no saved texture. Building UUIDs associate photos across source revisions when
-available; otherwise the pinned building source identifies the house.
-Uploads are re-encoded to JPEG at a maximum 4096-pixel edge, omitting EXIF metadata.
-Photos opened directly in the editor and alignment handles stay in the browser;
-source photos are uploaded only through the map photo actions. Large
-photos are reduced locally to a 4096-pixel maximum edge; files above 30 MiB are
-rejected. Native HEIC conversion is not implemented.
-
-All saved drafts appear publicly. The last approved texture stays retained as a
-trusted fallback. Open **Ansicht → Texturen prüfen** for the owner review queue,
-comparison, **Freigeben**, and **Änderungen verwerfen**. Discard restores the
-approved texture, or removes custom texturing if the house was never approved.
-Owner operations reject intervening changes; discard also invalidates older
-editors. Other open visitors reload to see changes; cross-visitor push is absent.
-
-Owner access uses `FLYTASTIC_OWNER_KEY`, or the automatically generated `owner-key`
-in `.local/house-textures/`. `FLYTASTIC_TEXTURES` overrides that storage directory.
-Sessions expire after a day or a server restart. Keep the key private. The server
-still binds to loopback. The permanent Cloudflare deployment is described below.
-
-Preparation removes duplicate triangles and keeps planar faces for selection.
-New version-4 layouts use xatlas to unwrap connected curved surfaces into UV
-charts independently of editable faces, sharing UV vertices within each chart.
-The previous 800-planar-face limit no longer applies to these layouts; the source
-limit remains 50,000 triangles. Older frozen layouts remain compatible.
-Frozen layouts are reused across sessions;
-geometry is re-extracted from pinned swisstopo tiles. Roof/wall features sharing
-a UUID form one building. New layouts use a 1024² packing grid scaled to 4096²,
-fast heuristic placement with brute-force search disabled, a 12-second packing
-safety ceiling, and a 45-second preparation timeout. Cached layouts stay frozen.
-At most two houses prepare concurrently. Retained slots share matching JPEG assets and
-obsolete texture files are removed; shared source photos remain until manually
-deleted. No texture rollback history is kept.
-Legacy layout optimization remains supported by the storage/editor internals.
-
-**GLB herunterladen** above the house preview exports the entire house with its
-geometry, UVs, normals, and embedded current texture in one `.glb` file. Work
-applied with **Set** is included without saving to the server; unapplied photo
-alignment is excluded. Exports use metres in a local Y-up frame, with geographic
-east along +X and south along +Z. The original ECEF origin and building source
-are retained in glTF extras. Run `npm run test:house-export` to check downloads,
-texture embedding, and loading the exported model back into the renderer.
-
-Run `npm run test:house-photos` for phone uploads, camera input, cross-device
-photo selection, and deletion checks using isolated local test storage.
 Try `/house-editor.html?demo=1` for an offline synthetic house. Run
-`npm run test:house-textures` for the Chrome phone-layout, save, comparison, and
-moderation checks; artifacts use isolated `.local/house-test-*/` directories.
-`npm run measure:house-atlas` measures packing on the revisioned Ritterhaus source.
-See [HOUSE-TEXTURING.md](HOUSE-TEXTURING.md) for identity, retention, and hosting.
+`npm run test:house-appearance` for Chrome checks of the preview, saves, reloads,
+review and mobile layout. Screenshots use isolated `.local/house-appearance-browser-*/`
+directories. The older texture browser scripts and [HOUSE-TEXTURING.md](HOUSE-TEXTURING.md)
+describe the retired workflow; geometry and storage compatibility tests retain
+coverage of existing assets.
 
 ### House numbers (Swisstopo)
 
@@ -232,6 +174,10 @@ wall color from a 24-color palette, keyed by its source UUID, then its EGID
 or tile and feature ID if needed. Colors and windows are simulated. At close
 range windows include recessed frames, panes and sills. They fade between
 280 and 650 m, or sooner when viewed at a shallow angle.
+Buildings marked as sacred buildings or chapels in swisstopo's `OBJEKTART`
+get one row of windows with the usual horizontal spacing. The row starts at
+the lowest eave of the usable walls and extends down 85% of the wall height
+by default. Separately classified church towers have no generated windows.
 
 The scenery applies these defaults only to unpainted surfaces. Photo pixels
 cover the base according to their opacity, including on partially textured

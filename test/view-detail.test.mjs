@@ -22,7 +22,7 @@ test('native scenery withholds draws until every sampled color is installed, inc
   t.mock.method(globalThis,'fetch',async()=>({ok:true,json:async()=>[]}));
   const C={VERSION:'1.146.0',CustomShader:Shader,LightingModel:{UNLIT:0},UniformType:{},VaryingType:{VEC3:0},
     TextureUniform:class {},TextureMinificationFilter:{},TextureMagnificationFilter:{},
-    Cartesian2:class {},Cartesian3:class {static distance(a,b){return b.distance||0;}},
+    Cartesian2:class {},Cartesian3:class {static distance(a,b){return b.distance||0;}},Cartesian4:class {},
     Color:{fromCssColorString:()=>({red:1,green:1,blue:1}),fromBytes:(...rgb)=>rgb},
     Matrix4:class {static toArray(){return [];}static inverseTransformation(){return {};}static fromTranslation(){return {};}static multiply(){return {};}},ImageBasedLighting:class {isDestroyed(){return false;}destroy(){}},
     Cesium3DTile:class {visibility(){return 1;}},CullingVolume:{MASK_OUTSIDE:-1},

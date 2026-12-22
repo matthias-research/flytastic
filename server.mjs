@@ -11,6 +11,7 @@ let packs=[];
 try{packs=await readCatalog(root);}catch(error){console.warn(`Original dataset unavailable: ${error.message}\nSwisstopo streaming remains available.`);}
 const publicRoot=new URL('./public/',import.meta.url),cesiumRoot=fileURLToPath(new URL('./node_modules/cesium/Build/Cesium/',import.meta.url));
 const files=new Map([['/','index.html']]);
+files.set('/house-appearance.js','house-appearance.js');
 for(const name of ['house-photos.js','house-photos.css','house-export.js','house-colors.js'])files.set(`/${name}`,name);
 for(const name of ['ambient-occlusion.js','ao-depth.js','building-appearance.js'])files.set(`/${name}`,name);
 files.set('/vendor-modules.js','vendor-modules.js');

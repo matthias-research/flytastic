@@ -7,7 +7,6 @@ import { configurePlaceSearch } from './place-search.js';
 import { wgsToSwiss } from './swiss-coordinates.js';
 import { configureMapNavigation } from './map-navigation.js';
 import { createGeographicLabels } from './geographic-labels.js';
-import {createHousePhotos} from './house-photos.js';
 import {flightDetailRadius,treeDetailRadius} from './near-detail-policy.js';
 import {configureOsmControls} from './osm.js';
 
@@ -149,8 +148,6 @@ $('house-card').addEventListener('click',e=>{
   if(e.detail!==0&&!houseCardPress){e.preventDefault();e.stopImmediatePropagation();}
   houseCardPress=false;
 },{capture:true});
-const housePhotos=createHousePhotos({getSource:()=>selectedHouse,onCount:(source,count)=>{if(source===selectedHouse)$('house-photos').textContent=`Fotos (${count})`;}});
-$('house-photo-add').onclick=housePhotos.add;$('house-photo-capture').onclick=housePhotos.capture;$('house-photos').onclick=housePhotos.open;
 const closeHouse=()=>{selectionGeneration++;selectedHouse=null;$('house-card').hidden=true;renderer?.highlightHouse?.(null);};
 $('house-dismiss').onclick=closeHouse;
 $('flight-controls-toggle').onclick=()=>{
@@ -193,14 +190,11 @@ surface.addEventListener('pointerup',e=>{
   if(!source){closeHouse();return;}pauseFlight();
   selectedHouse={tile:{url:source.tile.url,frame:source.tile.frame,upAxis:source.tile.upAxis},part:source.part,feature:source.feature,members:source.members,buildingId:source.buildingId,view:renderer.editorView?.(e.clientX-r.left,e.clientY-r.top)};
   $('house-card').hidden=false;$('house-identity').textContent=source.buildingId?`Gebäude ${source.buildingId}`:'Gebäude ausgewählt';
-  $('house-photos').textContent='Fotos';housePhotos.count(selectedHouse);
   $('house-geometry').textContent='Geometrie wird geladen …';
   const generation=++selectionGeneration,selection=selectedHouse;
   import('./house-building.js').then(m=>m.extractBuilding(selection)).then(result=>{
     if(generation!==selectionGeneration)return;
-    const vertices=new Set();for(const triangle of result.triangles)for(const point of triangle.points)vertices.add(point.join(','));
-    const count=n=>n.toLocaleString('de-CH');
-    $('house-geometry').textContent=`${count(vertices.size)} Vertices · ${count(result.triangles.length)} Dreiecke`;
+    $('house-geometry').textContent='Dach, Wände und Fenster anpassen.';
     renderer.highlightHouse?.(result.triangles);
   }).catch(()=>{if(generation===selectionGeneration)$('house-geometry').textContent='Geometrie nicht verfügbar';});
   $('view-options').hidden=true;$('view-menu').setAttribute('aria-expanded','false');

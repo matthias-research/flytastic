@@ -1,5 +1,5 @@
 import {identity,multiply,transform,geographic,DETAIL} from './near-detail-policy.js';
-import {resolveHouseMembers,sourceMembers} from './house-source.js';
+import {buildingUuid,resolveHouseMembers,sourceMembers} from './house-source.js';
 import {facadePixels,facadeStyle,wallGrid} from './building-appearance.js';
 
 const decoder=new TextDecoder();
@@ -82,10 +82,38 @@ function nodeMatrix(node) {
     (2*x*z+2*y*w)*sz,(2*y*z-2*x*w)*sz,(1-2*x*x-2*y*y)*sz,0,...t,1];
 }
 
+// A church's classification can be on the roof batch while its walls
+// are in another part of the tile. Match those batches just as picking does.
+function churchTypes(parts) {
+  const types=parts.map(()=>[]),byUuid=new Map();
+  const uuid=(props,i)=>buildingUuid(props.UUID?.[i]||props['gml:id']?.[i]);
+  for(const [part,{properties:props}] of parts.entries()){
+    if(!Array.isArray(props.OBJEKTART))continue;
+    props.OBJEKTART.forEach((type,i)=>{
+      if(typeof type!=='string')return;
+      const name=type.trim();
+      const kind=/^sakraler turm$/i.test(name)?'tower':/^(sakrales geb(?:ae|ä)ude|kapelle)$/i.test(name)?'church':undefined;
+      if(!kind)return;
+      types[part][i]=kind;
+      const id=uuid(props,i);
+      if(id)byUuid.set(id,kind);
+    });
+  }
+  if(byUuid.size)for(const [part,{properties:props}] of parts.entries()){
+    const count=Math.max(props.UUID?.length||0,props['gml:id']?.length||0);
+    for(let i=0;i<count;i++){
+      const kind=byUuid.get(uuid(props,i));
+      if(kind)types[part][i]??=kind;
+    }
+  }
+  return types;
+}
+
 // Decode the source bytes in the worker. No GPU readback or ModelReader bridge.
 export async function buildingSamples(buffer,frame,draco,upAxis='Y',extract,onTriangle,facades) {
   const results=[],geometry=[];
   const parts=tileParts(buffer);
+  const churches=(facades||extract?.roofs)?churchTypes(parts):undefined;
   const members=extract?sourceMembers(resolveBuildingSource(buffer,{tile:{},...extract})):[];
   for(const [partIndex,part] of parts.entries()) {
     if(extract&&!members.some(m=>m.part===partIndex))continue;
@@ -138,7 +166,7 @@ export async function buildingSamples(buffer,frame,draco,upAxis='Y',extract,onTr
         } finally {D.destroy(db);D.destroy(mesh);D.destroy(d);}
       } else {positions=accessor(p.attributes.POSITION);ids=accessor(p.attributes._BATCHID);indices=p.indices===undefined?Array.from({length:positions.length/3},(_,i)=>i):accessor(p.indices);}
       if(facades&&!roof){
-        layout=wallGrid(styles,positions,ids,indices,matrix);
+        layout=wallGrid(styles,positions,ids,indices,matrix,{churches:churches[partIndex]});
         return;
       }
       if(onTriangle){
@@ -159,7 +187,10 @@ export async function buildingSamples(buffer,frame,draco,upAxis='Y',extract,onTr
             const triangle={points:[a,b,c],color:fallback};
             // Keep the signature color untouched. The sampled RGB belongs
             // only to the scenery renderer, with null identifying walls.
-            if(extract.roofs)triangle.roofColor=roof?extract.roofs[partIndex+':'+id]:null;
+            if(extract.roofs){
+              triangle.roofColor=roof?extract.roofs[partIndex+':'+id]:null;
+              if(!roof&&churches[partIndex][id])triangle.churchType=churches[partIndex][id];
+            }
             geometry.push(triangle);
           }
           continue;

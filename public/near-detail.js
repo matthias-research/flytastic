@@ -1,4 +1,5 @@
 import {houseColorUniforms,houseColorSample} from './house-colors.js';
+import {appearanceUniforms} from './house-appearance.js';
 import {buildingNoiseTexture,BUILDING_FINISH_GLSL,BUILDING_LIGHTING_GLSL,
   facadeUniform,FACADE_VERTEX,FACADE_FRAGMENT} from './building-appearance.js';
 import {COVERAGE_GLSL,TREE_FINISH_GLSL,treeTextureDefine} from './tree-finish.js';
@@ -30,6 +31,7 @@ export function createSceneryShader(C,kind,appearance,terrain,houseRecord,materi
     }),
     uniforms:{...(kind==='textured'?houseColorUniforms(C,houseRecord.house,houseRecord.colors,Boolean(houseRecord.atlas)):{}),u_ready:{type:C.UniformType.FLOAT,value:0},u_age:{type:C.UniformType.FLOAT,value:0},u_layerOpacity:{type:C.UniformType.FLOAT,value:1},u_cameraRadius:{type:C.UniformType.FLOAT,value:0},
       ...(kind!=='trees'?{
+        ...appearanceUniforms(C,houseRecord?.appearance),
         u_facadeMap:{type:C.UniformType.SAMPLER_2D,value:facadeUniform(C,houseRecord?.house?.facade)},
         u_buildingNoise:{type:C.UniformType.SAMPLER_2D,value:buildingNoiseTexture(C)},
         u_materialDetail:{type:C.UniformType.FLOAT,value:materialDetail?1:0},
@@ -67,6 +69,7 @@ export function createSceneryShader(C,kind,appearance,terrain,houseRecord,materi
         float untextured=1.0-material.alpha*u_photoTexture;
         ${houseColorSample}
         if(facePaint.a<0.5&&untextured>0.0)base=czm_srgbToLinear(facadeColor(0,length(fsInput.attributes.positionEC)));
+        if(facePaint.a>=0.5)base=mix(base,czm_srgbToLinear(u_roofOverride.rgb),u_roofOverride.a);
         color=mix(material.diffuse,base,untextured);`:''}
         ${kind==='houses'?`bool roof=material.diffuse.r>material.diffuse.g*1.5;
         #ifdef HAS_SELECTED_FEATURE_ID

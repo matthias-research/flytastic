@@ -17,7 +17,7 @@ for(const cloud of [false,true])test(`shared house photos persist independently 
     get:async k=>objects.has(k)?{arrayBuffer:async()=>objects.get(k)}:null,
     put:async(k,v)=>objects.set(k,Buffer.from(v)),delete:async k=>objects.delete(k),
   }):undefined;
-  const start=()=>createHouseStore(directory,{ownerKey:'photo-test-key',...(storage?{storage}:{})});
+  const start=()=>createHouseStore(directory,{ownerKey:'photo-test-key',legacyEditing:true,...(storage?{storage}:{})});
   let handler=start();
   const send=(route,method='GET',data,headers={})=>callHouseStore(handler,new Request('http://localhost/api/house-textures'+route,{method,headers:{...(data?{'Content-Type':'application/json'}:{}),...headers},...(data?{body:JSON.stringify(data)}:{})}));
   const list=s=>'/photos?source='+encodeURIComponent(JSON.stringify(s));
