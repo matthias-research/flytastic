@@ -6,6 +6,63 @@ export function treeDetailRadius(value){
 }
 export const TILE_DETAIL = Object.freeze({level:16,groupLevel:15,maxGroups:2,maxSources:128});
 export function regionsOverlap(a,b) {return a[0]<=b[2]&&a[2]>=b[0]&&a[1]<=b[3]&&a[3]>=b[1];}
+
+// Saved paint, textures and photos refer to specific tiles and feature IDs.
+// Keep the original publication and supplement only gaps in its coverage.
+const buildings='https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/v1/';
+export const buildingTileset=buildings+'20260520/tileset.json';
+
+// Gossau ZH, north to south. Each # is a published November leaf whose
+// footprint is disjoint from every May leaf. See scripts/check-building-coverage.mjs.
+const gossauRows=[
+  '....#...................................',
+  '........######.#........................',
+  '.........####.............#..#######.##.',
+  '.........####.....#........#..########..',
+  '.....#....##...##........#....#######...',
+  '.....##..##...##....#.........#######...',
+  '......#.....#............###.##########.',
+  '.......#.............#...####.##########',
+  '.......##.................######.######.',
+  '........#.##..#...........####.######...',
+  '#........##.#.#.#....#..######..#####...',
+  '.....##.#..####.....#...#######..#####..',
+  '...##.###...###.........#######..#####..',
+  '....#.#..##.####..####..########.#.###..',
+  '....###############.....###########.....',
+  '....#.############......###..####.#.....',
+  '.....##############....###...#####......',
+  '.....###############.....#......##......',
+  '....####.############....###...#.##.....',
+  '...#####.############..#..##..##........',
+  '....#.#.....########..........##........',
+  '......#..#.########...........##..#.....',
+  '.............######.##.......#..##......',
+  '.....###.....#.#.##.#..#.##...#.##.##...',
+  '...............##.##..#...#........##...',
+  '...........##...#..##....###.#......#.#.',
+  '................##...#....#####.......#.',
+  '................#...........####........',
+  '.............................#.#........',
+];
+export function supplementalBuildings(){
+  // Level 11 grid from the 20261116 sb3_0 manifest, in radians. The
+  // conservative vertical bounds contain all the selected leaves.
+  const west=.1124855278350822,south=.7996693598163742;
+  const dx=(.1688218613180878-west)/2048,dy=(.8342953819889662-south)/2048;
+  const bounds=(x,y,w,h)=>({region:[west+x*dx,south+y*dy,west+(x+w)*dx,south+(y+h)*dy,430,600]});
+  const x0=1456,y0=1552,width=gossauRows[0].length,height=gossauRows.length;
+  const children=gossauRows.map((row,i)=>{
+    const y=y0-i,leaves=[];
+    for(let j=0;j<row.length;j++)if(row[j]==='#'){
+      const x=x0+j;
+      leaves.push({boundingVolume:bounds(x,y,1,1),geometricError:0,
+        content:{uri:buildings+`20261116/sb3_0/11/${x}/${y}.b3dm`}});
+    }
+    return {boundingVolume:bounds(x0,y,width,1),geometricError:200,children:leaves};
+  });
+  return {boundingVolume:bounds(x0,y0-height+1,width,height),geometricError:1000,refine:'ADD',children};
+}
 export function completeTileCoverage(found,regions) {
   const groups=regions.map(r=>{
     const tiles=found.filter(t=>regionsOverlap(r.bounds,t.boundingVolume.region));

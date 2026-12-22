@@ -2,10 +2,13 @@ import {geographic} from './near-detail-policy.js';
 import {swissToWgs,wgsToSwiss} from './swiss-coordinates.js';
 
 // Expand roof footprints slightly so the eye clears walls and thin eaves.
-const size=512,cell=.25,radius=size*cell/2,bodyRadius=.4;
-export function walkRegion(east,north){
+const size=512,bodyRadius=.4;
+// Keep the same memory budget. Cover more ground per update at higher speeds.
+export const walkCellSize=height=>height<=10 ? .25 : height<=30 ? 1 : 2;
+export function walkRegion(east,north,cell=.25){
   const corners=[];
-  for(const dx of [-90,90])for(const dy of [-90,90])corners.push(swissToWgs(east+dx,north+dy));
+  const extent=size*cell/2+26;
+  for(const dx of [-extent,extent])for(const dy of [-extent,extent])corners.push(swissToWgs(east+dx,north+dy));
   const lon=corners.map(p=>p[0]),lat=corners.map(p=>p[1]);
   return {id:'walk',bounds:[Math.min(...lon),Math.min(...lat),Math.max(...lon),Math.max(...lat)].map(v=>v*Math.PI/180)};
 }
@@ -18,7 +21,8 @@ export function walkVertex(world){
   return wgsToSwiss(lon,lat,Math.hypot(world[0],world[1])/Math.cos(phi)-n);
 }
 
-export function createWalkGrid(east,north){
+export function createWalkGrid(east,north,cell=.25){
+  const radius=size*cell/2;
   const west=east-radius,south=north-radius,heights=new Float32Array(size*size);
   function fill(x0,y0,x1,y1,height,inside){
     const left=Math.max(0,Math.floor((x0-west)/cell)),right=Math.min(size-1,Math.floor((x1-west)/cell));
@@ -29,7 +33,7 @@ export function createWalkGrid(east,north){
     }
   }
   return {
-    grid:{east,north,heights},
+    grid:{east,north,cell,heights},
     triangle(a,b,c){
       // Test the projected triangle against each cell, including vertical
       // walls and thin eaves. Keep the highest vertex as a conservative top.
@@ -51,6 +55,7 @@ export function createWalkGrid(east,north){
 
 export function obstacleAt(grid,east,north){
   if(!grid)return;
+  const {cell}=grid,radius=size*cell/2;
   const x=Math.floor((east-grid.east+radius)/cell),y=Math.floor((north-grid.north+radius)/cell);
   if(x>=0&&y>=0&&x<size&&y<size)return grid.heights[y*size+x];
 }
@@ -69,9 +74,18 @@ export function createWalkSurface(){
     grid=data.grid;pending=false;error='';
   };
   return {
-    update(east,north,now){
-      if(pending||now<retryAt||grid&&Math.max(Math.abs(east-grid.east),Math.abs(north-grid.north))<radius/2)return;
-      pending=true;worker.postMessage({type:'walk',east:Math.round(east),north:Math.round(north)});
+    update(east,north,now,height,heading,speed){
+      if(pending||now<retryAt)return;
+      const cell=walkCellSize(height),radius=size*cell/2;
+      const dx=Math.sin(heading),dy=Math.cos(heading);
+      if(grid?.cell===cell){
+        const x=east-grid.east,y=north-grid.north;
+        if(Math.max(Math.abs(x),Math.abs(y))<radius*.6&&x*dx+y*dy<radius*.25)return;
+      }
+      // Bias expanding grids forward on a climb. Keep the camera inside
+      // the new grid even if the user brakes before it arrives.
+      const lead=grid&&grid.cell<cell&&speed>0?radius/2:Math.min(speed,radius/2);
+      pending=true;worker.postMessage({type:'walk',east:Math.round(east+lead*dx),north:Math.round(north+lead*dy),cell});
     },
     sample:(east,north)=>obstacleAt(grid,east,north),
     get error(){return error;},

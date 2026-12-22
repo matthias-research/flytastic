@@ -27,11 +27,22 @@ test('native scenery withholds draws until every sampled color is installed, inc
     Matrix4:class {static toArray(){return [];}static inverseTransformation(){return {};}static fromTranslation(){return {};}static multiply(){return {};}},ImageBasedLighting:class {isDestroyed(){return false;}destroy(){}},
     Cesium3DTile:class {visibility(){return 1;}},CullingVolume:{MASK_OUTSIDE:-1},
     Cesium3DTileColorBlendMode:{HIGHLIGHT:0},ShadowMode:{DISABLED:0},
-    Cesium3DTileset:{async fromUrl(){const root={root:{children:[],boundingSphere:{center:{distance:2000},radius:1}},tileLoad:new Event(),tileVisible:new Event(),tileUnload:new Event(),tileFailed:new Event(),asset:{},isDestroyed:()=>false};roots.push(root);return root;}},
+    Cesium3DTileset:{async fromUrl(){
+      const root={root:{children:[],boundingSphere:{center:{distance:2000},radius:1}},tileLoad:new Event(),tileVisible:new Event(),tileUnload:new Event(),tileFailed:new Event(),asset:{},isDestroyed:()=>false,
+        loadTileset(resource,json,parent){
+          const tile={...json.root,children:[]};
+          parent.children.push(tile);
+          return tile;
+        }};
+      roots.push(root);return root;
+    }},
   };
   const viewer={canvas:{getContext:()=>({getExtension:()=>null})},camera:{positionCartographic:{height:500},positionWC:{}},scene:{primitives:{add(){},remove(){}}}};
   const layer=createViewDetail(C,viewer);t.after(()=>layer.dispose());
   await Promise.resolve();
+  assert.equal(roots[0].root.children.length,1,'Supplemental coverage belongs to the house tileset');
+  assert.equal(roots[0].root.children[0].children.length,0,'Distant houses stay lazy');
+  assert.equal(roots[1].root.children.length,0);
   function addTile(root,count){
     const features=Array.from({length:count},()=>({color:'source color'}));
     const model={update(frame){frame.commandList.push({draw:true});}};

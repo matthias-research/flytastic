@@ -5,6 +5,7 @@ import {chromium} from 'playwright';
 import {cameraFromGeographic,cameraHash} from '../public/camera-state.js';
 
 const forest=process.env.TREE_FOREST==='1';
+const radius=Number(process.env.TREE_RADIUS||(forest?1000:100));
 const range=Number(process.env.TREE_SCENERY_RADIUS||1500);
 const port=process.env.TEST_PORT||'3074',base='http://127.0.0.1:'+port,dir=forest?'.local/tree-forest':'.local/tree-detail';
 await mkdir(dir,{recursive:true});
@@ -23,13 +24,19 @@ try{
   const wait=fn=>page.waitForFunction(fn,null,{timeout:60000});
   async function visit(walk,enabled){
     const pose=cameraFromGeographic(forest
-      ?{longitude:7.858,latitude:46.699,height:walk?1265:1360,heading:1.4,pitch:walk?0:-.65}
-      :{longitude:7.863669,latitude:46.684836,height:walk?575:668,heading:0,pitch:walk?0:-.86});
-    const radius=process.env.TREE_RADIUS||'100';
+      ?{longitude:7.858,latitude:46.699,height:walk?1265:1320,heading:1.4,pitch:walk?0:-.65}
+      :{longitude:7.863669,latitude:46.684836,height:walk?575:790,heading:0,pitch:walk?0:-.35});
     await page.goto(base+'/?model=swisstopo&detail=1&flattened=1&treeDetail='+Number(enabled)+
       (walk?'':'&treeRadius='+radius+'&detailRadius='+range)+cameraHash(pose));
     await wait(()=>window.flytastic?.ready);
-    if(walk)await page.getByRole('radio',{name:'Gehen'}).check();
+    if(walk||forest){
+      const height=page.locator('#flight-height-pad');
+      await height.press('Home');
+      if(!walk)for(let i=0;i<7;i++)await height.press('PageUp');
+      for(let i=0;i<(walk?3:5);i++)await height.press('ArrowUp');
+      if(walk)await wait(()=>window.flytastic.walking&&window.flytastic.targetHeight===5);
+      else await wait(()=>window.flytastic.targetHeight===75&&!window.flytastic.walking);
+    }
     await wait(()=>window.flytastic.nearDetail?.trees>0&&!window.flytastic.walkWaiting);
     if(walk&&enabled)await wait(()=>window.flytastic.nearDetail.treeDetail?.close>0);
     if(walk||process.env.TREE_COLD!=='1')await page.waitForTimeout(3500);
@@ -38,7 +45,9 @@ try{
   for(const enabled of [false,true]){
     await visit(false,enabled);
     await page.keyboard.down('w');
-    await wait(()=>window.flytastic.nearDetail.mode==='flight');
+    await wait(()=>window.flytastic.navigationMode==='flight'&&window.flytastic.nearDetail.mode==='flight');
+    const target=await page.evaluate(()=>window.flytastic.targetHeight);
+    assert.ok(forest?target===75:target>=200);
     await page.evaluate(()=>window.flytasticMetrics.reset());
     const samples=[];
     for(let i=0;i<20;i++){
@@ -54,10 +63,14 @@ try{
     assert.ok(samples.every(s=>!s.error&&!s.glError));
     const peak=Math.max(...samples.map(s=>(s.medium||0)+(s.close||0)));
     console.log({enabled,metrics,peak});
-    if(enabled&&await page.evaluate(()=>window.flytastic.nearDetail.shaders.mode==='parallel')){
+    if(enabled){
       assert.ok(peak>0);
-      assert.ok(samples.every(s=>s.medium<=192*Math.ceil(range/100)&&s.intermediateRange<=range));
-      if(!process.env.TREE_RADIUS)assert.ok(samples.some(s=>s.medium>0&&s.intermediateRange>range*.7));
+      assert.ok(samples.every(s=>s.close<=6144&&s.medium<=12288&&s.intermediateRange<=range));
+      if(radius===100)assert.ok(samples.some(s=>s.medium>0&&s.intermediateRange>range*.7));
+      if(forest&&radius===1000&&process.env.TREE_COLD!=='1'){
+        assert.ok(samples.every(s=>s.close>0),'The canopy should stay detailed during the flight');
+        if(range===800)assert.ok(samples.every(s=>s.close>500&&s.medium===0),'Nearby crowns should stay at Level 2');
+      }
     }
     runs.push({enabled,metrics,samples});
     await writeFile(dir+'/flight.json',JSON.stringify(runs,null,2));

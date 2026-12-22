@@ -57,7 +57,6 @@ try {
     await page.goto(base+'/?model=swisstopo&detail=1'+cameraHash(pose));
     await page.waitForFunction(()=>window.flytastic?.ready);
     assert.equal(await page.evaluate(()=>window.flytastic.eye[0]),pose.eye[0]);
-    await page.check('#walk-mode');
     await page.locator('#flight-height-pad').press('Home'); // Keep the 2 m reference view.
     await page.waitForFunction(()=>!window.flytastic.walkWaiting&&window.flytastic.clearance<.0022&&window.flytastic.nearDetail.houses>5&&
       window.flytastic.labels.shown>=3&&window.flytastic.labels.flags==='ready',null,{timeout:60000});

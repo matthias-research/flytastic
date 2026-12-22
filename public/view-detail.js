@@ -2,8 +2,9 @@ import {createSceneryShader} from './near-detail.js';
 import {createDetailShaderWarmup} from './near-detail-shaders.js';
 import {createHouseTextures} from './house-textures.js';
 import {resolveHouseMembers,sameHouseTile} from './house-source.js';
+import {buildingTileset,supplementalBuildings} from './near-detail-policy.js';
 
-const SOURCES={houses:'https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/v1/20260520/tileset.json',trees:'https://3d.geo.admin.ch/ch.swisstopo.vegetation.3d/v1/20250728/tileset.json'};
+const SOURCES={houses:buildingTileset,trees:'https://3d.geo.admin.ch/ch.swisstopo.vegetation.3d/v1/20250728/tileset.json'};
 const partsOf=content=>content.innerContents?.length?content.innerContents.flatMap(partsOf):[content];
 
 // Cesium 1.146 normally constructs every descendant of an external tileset
@@ -94,6 +95,7 @@ export function createViewDetail(C,viewer,{enabled=true,materialDetail=true}={})
       });
       if(disposed){tileset.destroy();return;}
       root.beginFrame=streamHierarchy(C,tileset,inRadius);
+      if(kind==='houses')tileset.loadTileset(tileset.resource,{asset:tileset.asset,root:supplementalBuildings()},tileset.root);
       root.tileset=tileset;
       root.removeLoad=tileset.tileLoad.addEventListener(tile=>{
         const url=tile.content.url;if(!url)return;

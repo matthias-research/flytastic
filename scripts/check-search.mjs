@@ -13,11 +13,11 @@ async function ready(){
   await page.waitForFunction(()=>window.flytastic?.ready||window.flytastic?.error,null,{timeout:120000});
   assert.equal(await page.evaluate(()=>window.flytastic.error),'');
 }
-async function flightArrival(){
+async function searchArrival(){
   await page.waitForFunction(()=>window.flytastic.navigationMode==='flight'&&!window.flytastic.walking&&
     window.flytastic.targetHeight===100&&window.flytastic.clearance>=.080,null,{timeout:50000});
   const state=await page.evaluate(()=>window.flytastic);
-  assert.ok(await page.locator('#fly-mode').isChecked());
+  assert.equal(await page.locator('.telemetry #target-height').textContent(),'100');
   assert.equal(state.flightActive,true);
   assert.equal(state.speed,0);assert.equal(state.yaw,0);assert.equal(state.roll,0);
   assert.ok(Number.isFinite(state.pitch)&&Math.abs(state.pitch)<=Math.PI/3);
@@ -57,7 +57,7 @@ try {
     await page.screenshot({path:`.local/search-${model.id}.png`});
     await input.press('Enter');
     await page.waitForFunction(()=>document.getElementById('search-announcement').textContent.startsWith('At '),null,{timeout:90000});
-    const state=await flightArrival();
+    const state=await searchArrival();
     checkTown(state,'Bern');
     assert.equal(state.winter,true);assert.equal(state.snowLine,1600);
     assert.ok(new URL(page.url()).hash.includes('camera='));
@@ -71,7 +71,7 @@ try {
   await page.locator('#place-results li').first().filter({hasText:'Stäfa (ZH)'}).waitFor();
   await input.press('Enter');
   await page.waitForFunction(()=>document.getElementById('search-announcement').textContent==='At Stäfa (ZH)');
-  checkTown(await flightArrival(),'Stäfa');
+  checkTown(await searchArrival(),'Stäfa');
   await page.keyboard.press('Escape');
   console.log('Stäfa municipality arrives 300 m south, facing its center.');
   await page.route('**/SearchServer?**',async route=>{
@@ -106,7 +106,7 @@ try {
   await checkFirstResult();
   await page.locator('#place-results li').first().click();
   await page.waitForFunction(()=>document.getElementById('search-announcement').textContent==='At Bern',null,{timeout:90000});
-  const [east,north]=wgsToSwiss(7.4474,46.948),state=await flightArrival();
+  const [east,north]=wgsToSwiss(7.4474,46.948),state=await searchArrival();
   assert.ok(Math.hypot(state.eye[0]-east/1000,state.eye[2]+north/1000-.3)<.000001);
   assert.deepEqual(errors,[]);
   console.log('Service failure, empty results, stale responses, safe labels, bounds, mobile layout and pointer selection passed.');

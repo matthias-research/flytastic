@@ -1,24 +1,94 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {FlightController,maximumWalkSpeed,walkHeight,walkHeightPosition,walkThrottle} from '../public/flight.js';
-import {createWalkGrid,obstacleAt,walkRegion,walkVertex} from '../public/walk-surface.js';
+import {FlightController,maximumFlightSpeed,heightAtPosition,heightPosition,walkThrottle} from '../public/flight.js';
+import {createWalkGrid,obstacleAt,walkRegion,walkVertex,walkCellSize} from '../public/walk-surface.js';
 import {swissToWgs} from '../public/swiss-coordinates.js';
 import {Terrain} from '../public/terrain.js';
 
 const run=(c,seconds)=>{for(let i=0;i<seconds*60;i++)c.step(1/60);};
-function walker(obstacles=()=>0,ground=()=>500){
-  const c=new FlightController({east:0,north:0,height:502,heading:0,roll:.15},ground);
-  c.setWalk(true,2,obstacles);
+function walker(obstacles=()=>0,ground=()=>500,height=2){
+  const c=new FlightController({east:0,north:0,height:500+height,heading:0},ground,null,obstacles);
+  c.setTargetHeight(height);
   return c;
 }
-test('walking reserves half the travel for 2–10 m and 0–5 km/h',()=>{
-  for(const [t,h,s] of [[0,2,0],[.25,6,2.5],[.5,10,5],[1,100,50]]){
-    assert.equal(walkHeight(t),h);assert.equal(walkHeightPosition(h),t);assert.equal(walkThrottle(t)*maximumWalkSpeed,s);
+test('height control gives street-level precision and reaches 50 m halfway',()=>{
+  for(const [t,h] of [[0,2],[.125,6],[.25,10],[.5,50],[.75,500],[1,2000]]){
+    assert.equal(heightAtPosition(t),h);assert.equal(heightPosition(h),t);
   }
-  const c=walker();c.y=.5;run(c,1);
+  for(let h=2;h<=2000;h++)assert.ok(Math.abs(heightAtPosition(heightPosition(h))-h)<1e-8);
+  assert.equal(heightAtPosition(-.5),2);assert.equal(heightAtPosition(1.5),2000);
+});
+test('walking speed follows the target height, respects the speed limit and ignores roofs',()=>{
+  const c=walker(()=>651);
+  for(const height of [2,5,10,25,49]){
+    c.setTargetHeight(height);c.y=1;run(c,1);
+    assert.ok(c.walking);assert.equal(c.speed*c.state.velocity,height*10);
+    assert.equal(c.state.height,651.25);
+  }
+  c.speedLimit=180;assert.equal(c.speed,180);
+  c.setTargetHeight(5);c.y=.5;run(c,1);
+  assert.equal(walkThrottle(.5)*maximumFlightSpeed(5),5);
   assert.equal(c.speed*c.state.velocity,5);
-  c.y=1;run(c,1);assert.equal(c.speed*c.state.velocity,50);
   c.y=0;run(c,.25);assert.equal(c.state.velocity,0);
+});
+test('flight starts at 50 m and keeps the controls, cruise and camera continuous',()=>{
+  const c=walker(undefined,undefined,49);
+  c.cruise=true;c.x=.6;c.y=.5;c.viewPitch=-.32;run(c,1);
+  const {heading,pitch,turn}=c.state,speed=c.state.velocity*c.speed;
+  assert.ok(c.walking);
+  c.setTargetHeight(50);
+  assert.ok(!c.walking&&c.cruise);
+  assert.equal(c.state.heading,heading);assert.equal(c.state.pitch,pitch);
+  assert.ok(Math.abs(c.state.velocity*c.speed-speed)<1e-8);assert.equal(c.state.turn,turn);
+  assert.equal(c.x,.6);assert.equal(c.y,.5);
+  assert.equal(c.state.roll,0);
+  c.step(1/60);
+  assert.ok(c.state.roll>0&&c.state.roll<.01,'Bank eases in on the first frame of flight');
+  run(c,1);assert.equal(c.state.velocity*c.speed,50);
+  const bank=c.state.roll;
+  assert.ok(Math.abs(bank*180/Math.PI-2.5)<.02);
+  c.setTargetHeight(49);c.step(1/60);
+  assert.ok(c.state.roll>0&&c.state.roll<bank,'Bank eases out on landing');
+  run(c,2);
+  assert.ok(c.walking&&c.cruise);assert.equal(c.state.pitch,pitch);
+  assert.equal(c.speed,490);assert.ok(Math.abs(c.state.roll)<.00001);
+});
+test('taking off at 50 m climbs smoothly and preserves clearance over rising ground',()=>{
+  let ground=500;
+  const c=walker(undefined,()=>ground);
+  c.step(1/60);c.setTargetHeight(50);c.step(1/60);
+  assert.ok(c.state.height>502&&c.state.height<505);
+  run(c,8);
+  ground+=30;c.step(1/60);
+  assert.ok(Math.abs(c.state.height-ground-50)<.01);
+});
+test('a large height increase accelerates from the current speed without dropping forward input',()=>{
+  const c=walker();c.y=1;run(c,1);
+  c.setTargetHeight(100);
+  assert.equal(c.speed*c.state.velocity,20);
+  c.step(1/60);assert.ok(c.speed*c.state.velocity>20&&c.speed*c.state.velocity<1000);
+  run(c,1);assert.equal(c.speed*c.state.velocity,1000);
+  c.setTargetHeight(2);assert.equal(c.speed*c.state.velocity,20);
+});
+test('steering, throttle and banking blend between 50 and 150 metres',()=>{
+  for(const [height,rate,throttle,bank] of [[49,30,.1,0],[50,30,.1,5],[100,25,.3,7.5],[150,20,.5,10]]){
+    const c=walker(undefined,undefined,height);
+    c.x=1;c.y=.5;run(c,3);
+    const before=c.state.heading;run(c,1);
+    assert.ok(Math.abs((c.state.heading-before)*180/Math.PI-rate)<1e-8);
+    assert.ok(Math.abs(c.state.velocity-throttle)<1e-8);
+    assert.ok(Math.abs(c.state.roll*180/Math.PI-bank)<.001);
+  }
+});
+test('roof grids cover fast travel while preserving street resolution',()=>{
+  for(const height of [2,10,25,50,100]){
+    const cell=walkCellSize(height),surface=createWalkGrid(0,0,cell);
+    if(height<=10)assert.equal(cell,.25);
+    const distance=maximumFlightSpeed(height)/3.6*1.1;
+    surface.triangle([-3,distance,100],[3,distance,100],[0,distance+3,100]);
+    assert.equal(obstacleAt(surface.grid,0,distance),100);
+    assert.equal(obstacleAt(surface.grid,0,0),0);
+  }
 });
 test('walkers turn in place at 30 degrees per second without banking',()=>{
   const c=walker();c.x=1;c.viewPitch=.4;run(c,.2);
@@ -27,8 +97,9 @@ test('walkers turn in place at 30 degrees per second without banking',()=>{
   assert.equal(c.state.pitch,.4);assert.equal(c.state.roll,0);
   assert.equal(c.state.east,0);assert.equal(c.state.north,0);
   c.cruise=true;run(c,1);assert.equal(c.state.roll,0);
-  c.setWalk(false,650);assert.equal(c.cruise,false);assert.equal(c.state.velocity,0);
+  c.setTargetHeight(650);assert.equal(c.cruise,true);assert.equal(c.speed*c.state.velocity,20);
   c.step(1/60);assert.ok(c.state.height>502&&c.state.height<530);
+  c.x=0;c.cruise=false;
   run(c,12);assert.ok(Math.abs(c.state.height-1150)<.1);
 });
 test('full walk steering stays at 30 degrees per second at every speed',()=>{
@@ -54,7 +125,7 @@ test('walk climbs before a thin wall, clears it at full speed and descends smoot
   triangle([-10,18,500],[10,18,500],[-10,18,516]);
   const c=walker((x,y)=>obstacleAt(grid,x,y));c.y=1;
   let climbing=false,over=false,descending=false;
-  for(let i=0;i<240;i++){
+  for(let i=0;i<600;i++){
     const before=c.state.height;c.step(1/60);
     const {east,north,height,velocity}=c.state;
     if(i>=10)assert.equal(velocity,1);
@@ -70,16 +141,16 @@ test('walk only raises the terrain target to the roof and ignores houses alongsi
   const {grid,triangle}=createWalkGrid(0,0);
   triangle([-4,6,512],[4,6,512],[0,22,512]);
   const c=walker((x,y)=>obstacleAt(grid,x,y));c.clearance=10;c.y=.5;
-  run(c,8);
+  run(c,4);
   assert.equal(c.state.height,512.25);
-  assert.equal(c.state.velocity*c.speed,5);
+  assert.equal(c.state.velocity*c.speed,10);
   const parallel=walker((x,y)=>obstacleAt(grid,x,y));
-  parallel.state.east=5;parallel.cruise=true;run(parallel,2);
+  parallel.state.east=5;parallel.cruise=true;run(parallel,5);
   assert.equal(parallel.state.height,502);
   assert.ok(parallel.state.north>25);
 });
 test('a roof below the selected height causes no lift on approach or crossing',()=>{
-  for(const clearance of [12.25,12.251,20,100]){
+  for(const clearance of [12.25,12.251,20,49]){
     const c=walker((x,y)=>y>=18&&y<26?512:0);
     c.clearance=clearance;c.state.height=500+clearance;c.cruise=true;
     for(let i=0;i<180;i++){

@@ -98,30 +98,23 @@
     <button id="reset-menu">Ansicht zurücksetzen</button><a class="owner-link" href="/house-editor.html?review=1">Texturen prüfen</a>
   </aside>
   <section id="house-card" hidden aria-label="Ausgewähltes Haus"><button id="house-dismiss" aria-label="Auswahl schliessen">×</button><strong>Ausgewähltes Haus</strong><p id="house-identity"></p><p id="house-geometry" role="status"></p><button id="house-texture" class="primary">Texturieren</button><div class="house-photo-actions"><button id="house-photo-add">Foto hinzufügen</button><button id="house-photo-capture">Foto aufnehmen</button><button id="house-photos">Fotos</button></div></section>
-  <section class="telemetry" aria-label="Fluginformation"><span><strong id="mobile-height">—</strong><small>m ü. M.</small></span><span><strong id="mobile-speed">0</strong><small>km/h</small></span></section>
+  <section class="telemetry" aria-label="Fluginformation">
+    <span title="Zielhöhe über Grund"><strong id="target-height">—</strong><small>m</small></span>
+    <span><strong id="mobile-height">—</strong><small>m ü. M.</small></span>
+    <span><strong id="mobile-speed">0</strong><small>km/h</small></span>
+  </section>
   <section id="flight-controls" class="flight-controls" aria-label="Movement controls">
-    <div class="flight-controls-toolbar">
-      <button id="flight-controls-toggle" type="button" aria-expanded="true" aria-controls="movement-mode flight-controls-body" aria-label="Steuerung minimieren"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m3 5 5 5 5-5"/></svg><span id="flight-controls-label" hidden>Steuerung</span></button>
-    <fieldset id="movement-mode" class="movement-mode" aria-label="Fortbewegung" disabled>
-      <label><input id="fly-mode" type="radio" name="movement" value="fly" checked> Fliegen</label>
-      <label><input id="walk-mode" type="radio" name="movement" value="walk"> Gehen</label>
-      <span id="movement-height" title="Target height above ground"></span>
-    </fieldset>
-    </div>
-    <div id="flight-controls-body">
-    <div class="flight-panel-heading"><span>FLIGHT CONTROL</span><span id="flight-pitch-value">−2° pitch</span><span id="flight-speed">0 km/h</span></div>
-    <div class="flight-joysticks">
+    <button id="flight-controls-toggle" type="button" aria-expanded="true" aria-controls="flight-controls-body" aria-label="Steuerung minimieren"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m3 5 5 5 5-5"/></svg><span id="flight-controls-label" hidden>Steuerung</span></button>
+    <div id="flight-controls-body" class="flight-joysticks">
       <div id="flight-pitch-pad" tabindex="0" role="slider" aria-label="Camera pitch" aria-orientation="vertical" aria-valuemin="-60" aria-valuemax="60" aria-valuenow="-2" aria-disabled="true">
         <span class="height-limit height-max">+60°</span><span class="height-track"></span><span class="pitch-zero"></span><span id="flight-pitch-stick"></span><span class="height-limit height-min">−60°</span>
       </div>
-      <div id="flight-pad" tabindex="0" role="group" aria-label="Flight joystick: drag up to accelerate, left or right to turn" aria-disabled="true">
+      <div id="flight-pad" tabindex="0" role="group" aria-label="Movement joystick: drag up to accelerate, left or right to turn" aria-disabled="true">
         <span class="flight-axis horizontal"></span><span class="flight-axis vertical"></span><span id="flight-stick"></span>
       </div>
-      <div id="flight-height-pad" tabindex="0" role="slider" aria-label="Target height above ground" aria-orientation="vertical" aria-valuemin="100" aria-valuemax="2000" aria-valuenow="650" aria-disabled="true">
-        <span class="height-limit height-max">2000 m</span><span class="height-track"></span><span id="flight-height-stick"></span><span class="height-limit height-min">100 m</span>
+      <div id="flight-height-pad" tabindex="0" role="slider" aria-label="Target height above ground" aria-orientation="vertical" aria-valuemin="2" aria-valuemax="2000" aria-valuenow="650" aria-disabled="true">
+        <span class="height-limit height-max">2000 m</span><span class="height-track"></span><span class="height-transition"></span><span id="flight-height-stick"></span><span class="height-limit height-min">2 m</span>
       </div>
-    </div>
-    <div class="flight-panel-footer"><span id="flight-status">Paused · drag disk to fly</span><span id="flight-clearance">650 m target</span></div>
     </div>
   </section>
   <div id="message" role="status">Opening the landscape…</div>

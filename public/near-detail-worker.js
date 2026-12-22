@@ -1,13 +1,13 @@
-import {DETAIL,completeTileCoverage,regionDistance,regionInView,regionsOverlap,identity,multiply} from './near-detail-policy.js';
+import {DETAIL,buildingTileset,supplementalBuildings,completeTileCoverage,regionDistance,regionInView,regionsOverlap,identity,multiply} from './near-detail-policy.js';
 import {treeSamples,treeTransforms,buildingSamples,absoluteTreeModels,resolveBuildingSource} from './near-detail-models.js';
 import {PHOTO_URL,PHOTO_LEVEL,photoPixel,canopyColor,treePhotoColor} from './tree-photo-colors.js';
 import {loadVendorModule} from './vendor-modules.js';
 
 const SOURCES={
-  houses:'https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/v1/20260520/tileset.json',
+  houses:buildingTileset,
   trees:'https://3d.geo.admin.ch/ch.swisstopo.vegetation.3d/v1/20250728/tileset.json',
 };
-const manifests=new Map(),photos=new Map();let selection,preparation,dracoReady;
+const manifests=new Map(),photos=new Map();let selection,preparation,dracoReady,extraHouses;
 async function response(url,signal,maxBytes) {
   signal=signal?AbortSignal.any([signal,AbortSignal.timeout(30000)]):AbortSignal.timeout(30000);
   const r=await fetch(url,{signal});if(!r.ok)throw Error(`Detail HTTP ${r.status}`);
@@ -46,6 +46,7 @@ async function discover(longitude,latitude,planes,signal,regions,sources=SOURCES
       for(const child of tile.children||[])await visit(child,base,m,axis,depth+1);
     }
     const data=await manifest(url,signal);await visit(data.root,url,identity(),data.asset?.gltfUpAxis||'Y');
+    if(kind==='houses')await visit(extraHouses??=supplementalBuildings(),url,identity(),'Y');
   }
   if(regions?.length) {
     return completeTileCoverage(found,regions);
@@ -104,12 +105,12 @@ async function colorsFor(tile,buffer,signal) {
   if(cache)try{await cache.put(cacheKey,new Response(JSON.stringify(colors)));const keys=await cache.keys();for(const key of keys.slice(0,Math.max(0,keys.length-128)))await cache.delete(key);}catch{}
   return {colors,cached:false,facades:facades?.parts};
 }
-async function walkGrid(east,north){
+async function walkGrid(east,north,cell){
   const {walkRegion,walkVertex,createWalkGrid}=await import('./walk-surface.js');
-  const region=walkRegion(east,north),signal=AbortSignal.timeout(30000);
+  const region=walkRegion(east,north,cell),signal=AbortSignal.timeout(30000);
   const {tiles,groups}=await discover((region.bounds[0]+region.bounds[2])/2,(region.bounds[1]+region.bounds[3])/2,null,signal,[region],{houses:SOURCES.houses});
   if(groups[0].error)throw Error(groups[0].error);
-  const surface=createWalkGrid(east,north);
+  const surface=createWalkGrid(east,north,cell);
   // Include tiles behind and below the camera too. Rendering can cull those
   // tiles while we still need their geometry to stand on or turn in place.
   async function processTiles(){
@@ -124,13 +125,13 @@ async function walkGrid(east,north){
         (a,b,c)=>surface.triangle(project(a),project(b),project(c)));
     }
   }
-  await Promise.all([processTiles(),processTiles()]);
+  await Promise.all(Array.from({length:Math.min(tiles.length,4)},processTiles));
   return surface.grid;
 }
 self.onmessage=async({data})=>{
   if(data.type==='walk'){
     try{
-      const grid=await walkGrid(data.east,data.north);
+      const grid=await walkGrid(data.east,data.north,data.cell);
       self.postMessage({type:'walk',grid},[grid.heights.buffer]);
     }catch(error){self.postMessage({type:'walk',error:error.message});}
     return;

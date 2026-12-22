@@ -1,12 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {DETAIL,flightDetailRadius,detailNear,regionDistance,identity,multiply,transform} from '../public/near-detail-policy.js';
+import {DETAIL,flightDetailRadius,detailNear,regionDistance,identity,multiply,transform,supplementalBuildings,completeTileCoverage} from '../public/near-detail-policy.js';
+import {walkRegion} from '../public/walk-surface.js';
+import {wgsToSwiss} from '../public/swiss-coordinates.js';
 import {treeSamples,absoluteTreeModels,buildingSamples,resolveBuildingSource} from '../public/near-detail-models.js';
 import {createNearDetail} from '../public/near-detail.js';
 
 test('flight radius defaults to 800 metres and bounds saved settings to the GUI range',()=>{
   assert.equal(flightDetailRadius(null),800);assert.equal(flightDetailRadius('invalid'),800);
   assert.equal(flightDetailRadius('1640'),1600);assert.equal(flightDetailRadius(-100),200);assert.equal(flightDetailRadius(9000),5000);
+});
+
+test('Gossau ZH has real building tiles for the town center and walk surfaces',()=>{
+  const lon=8.760214,lat=47.305983;
+  const leaves=supplementalBuildings().children.flatMap(row=>row.children);
+  const tiles=leaves.map(({content,boundingVolume})=>({url:content.uri,boundingVolume}));
+  assert.equal(new Set(tiles.map(t=>t.url)).size,tiles.length);
+  const center=tiles.filter(t=>regionDistance(t.boundingVolume.region,lon*Math.PI/180,lat*Math.PI/180)===0);
+  assert.equal(center.length,1);
+  assert.ok(center[0].url.endsWith('/20261116/sb3_0/11/1468/1536.b3dm'));
+  for(const cell of [.25,1,2]){
+    const region=walkRegion(...wgsToSwiss(lon,lat).slice(0,2),cell);
+    const {groups}=completeTileCoverage(tiles,[region]);
+    assert.equal(groups[0].error,'');
+    assert.ok(groups[0].urls.includes(center[0].url));
+  }
 });
 
 test('detail uses ground clearance, hysteresis and bounded geographic distance',()=>{

@@ -225,9 +225,9 @@ Run `npm run test:osm` for the Chrome check. Screenshots go to `.local/osm-check
 ### Nearby houses and trees (Swisstopo)
 
 **Häuser und Bäume** starts enabled in Swisstopo and can be disabled under
-**Ansicht**. Direct links can use `detail=1` or `detail=0`. The layer uses the same
-revisioned official building and vegetation geometry as SwissExplorer. Roofs
-keep their SWISSIMAGE colors. Across Switzerland each building gets a stable
+**Ansicht**. Direct links can use `detail=1` or `detail=0`. The layer uses
+swisstopo building and vegetation geometry. Roofs keep their SWISSIMAGE
+colors. Across Switzerland each building gets a stable
 wall color from a 24-color palette, keyed by its source UUID, then its EGID
 or tile and feature ID if needed. Colors and windows are simulated. At close
 range windows include recessed frames, panes and sills. They fade between
@@ -237,6 +237,14 @@ The scenery applies these defaults only to unpainted surfaces. Photo pixels
 cover the base according to their opacity, including on partially textured
 houses. No generated detail is saved to a community record, baked into an
 atlas or included in the editing and export workflow.
+
+The [May 2026 building index](https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/v1/20260520/tileset.json)
+stays pinned because saved edits reference tile URLs and feature IDs. For
+Gossau ZH the viewer and walking surface also use 422 tiles from the
+[November 2026 publication](https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/v1/20261116/sb3_0/tileset.json).
+Run `node scripts/check-building-coverage.mjs` to verify that the supplemental
+tiles exist and their bounds avoid all original tiles. Add `--print` to
+regenerate the coverage rows in `public/near-detail-policy.js`.
 
 In Walk and the default Fly view, nearby trees use four procedural broadleaf
 and conifer variants. They inherit swisstopo's position, rotation, scale and
@@ -256,20 +264,21 @@ Add `treeDetail=0` to compare with the originals.
 
 The mesh worker builds shared geometry and a foliage cutout on first approach.
 The renderer uploads one resource per frame, then draws instanced batches.
-The renderer checks each tree against the camera view. Each 100 m band has
-its own budget so nearby woods cannot use up the entire range. Each band
-can replace 480 trees in Walk, 192 during active flight and 768 when viewing
-the map. Up to one third of those can use Level 2. In dense areas, smaller
-trees may keep the original meshes. Active flight keeps the originals without parallel
-shader compilation and pauses replacements for five seconds after three
-consecutive frames over 34 ms. Active flight with the optional raised-surface
-terrain also keeps the original trees. Tree detail has no effect on movement.
+The renderer prioritizes the nearest trees, including small trees beside
+taller neighbours. Walking, flying and map views share the same limits of
+6,144 Level 2 trees and 12,288 replacements in total. In dense forests the
+renderer shortens the detail range and blends the distant trees first.
+Sustained slow frames gradually reduce these limits, and sustained fast
+frames restore them. Fine bark and foliage patterns soften when they become
+smaller than a pixel. Active flight with the optional raised-surface terrain
+keeps the original trees. Tree detail has no effect on movement.
 
 `npm run test:trees` compares two 10-second flights in Chrome, captures Walk
 screenshots and checks toggling the layer. Results go to `.local/tree-detail/`.
 The flight test uses a 1500 m scenery radius. Set `TREE_SCENERY_RADIUS=800`
 for the viewer default, `TREE_RADIUS=1000` for maximum Level 2 range,
-`TREE_FOREST=1` for the denser hillside route in `.local/tree-forest/`
+`TREE_FOREST=1` for the 75 m hillside route with Level 2 set to 1000 m
+in `.local/tree-forest/`
 or `TREE_COLD=1` to start flight as soon as the first tree tile appears.
 
 Detail enters below 450 m above local ground and leaves above 650 m. In the
@@ -478,11 +487,11 @@ and the flight benchmark.
 
 Use **Where in Switzerland?** to search for towns, summits and street addresses
 through geo.admin.ch, using the search interface from Swiss Explorer. Select a
-result with the mouse or arrow keys and Enter. Search starts you in **Fliegen**
+result with the mouse or arrow keys and Enter. You arrive in flight
 300 m south of the destination, 100 m above ground and facing the selected
 place. Near the southern map edge the offset is shortened to stay in bounds.
-**Mein Standort** places you at your location in **Gehen**. It and manual entry
-into **Gehen** start at 5 m. Swisstopo raises the camera as needed to clear
+**Mein Standort** places you at your location at a target height of 5 m.
+Swisstopo raises the camera as needed to clear
 roofs. For municipalities, search prefers the matching town label
 within the municipality's bounds. If none is available, it uses a matching
 settlement from the search results or keeps the municipality's reference point.
@@ -518,40 +527,42 @@ Typing a search leaves the navigation mode unchanged until you select a result.
 Native Cesium camera inputs stay disabled so a shared
 terrain-anchored controller can preserve the same camera through every handoff.
 
-Use **Start cruise**, Space, or the flight joystick to fly. Escape pauses.
-W/A/S/D and arrow keys control movement. At full steering input, **Fliegen**
-turns up to 20°/s. Q/E adjust target clearance.
-The left vertical control sets camera pitch (−60° to +60°), and the
-right vertical control sets height above the terrain. Pitch stays where you set
-it while terrain-following adjusts altitude. The automatic pitch calculation is
-commented out in `public/flight.js` for reference. Choose a
-departure or Reset view to return. Flight pauses when the window loses focus.
+### Moving between walking and flying
 
-### Walk
+Use the right slider or Q/E to set height above ground. The top-right box
+shows the selected height in metres on the first line. Movement switches
+from walking to flying at 50 m, the slider midpoint. Passing over a roof or a slope
+does not switch modes. Changing height keeps your heading, camera pitch,
+steering input and cruise setting.
 
-Select **Gehen** above the joysticks to stop, level the view and set a target
-height of 5 m above ground. The camera keeps its heading. Select **Fliegen** to stop and climb
-back to the previous flight clearance. Dragging or zooming the map still pauses
-movement. The next joystick or keyboard movement uses the selected mode.
+| Slider position | Target height | Maximum speed before the user limit |
+| --- | ---: | ---: |
+| Bottom | 2 m | 20 km/h |
+| Quarter | 10 m | 100 km/h |
+| Half | 50 m | 500 km/h |
+| Three quarters | 500 m | 2,778 km/h |
+| Top | 2,000 m | 5,000 km/h |
 
-| Control | Walk |
-| --- | --- |
-| Left slider | Look up or down by up to 60° |
-| Middle stick, forward | 5 km/h at halfway, 50 km/h at full travel |
-| Middle stick, sideways | Turn up to 30°/s at any speed, without banking |
-| Right slider | 2 m at the bottom, 10 m halfway, 100 m at the top |
+Maximum speed rises by 10 km/h per metre up to 100 m. It then increases
+from 1,000 km/h to 5,000 km/h at 1,000 m. The speed slider limits
+both modes. Push the middle stick forward to accelerate. With a 5 m target,
+half travel gives 5 km/h and full travel gives 50 km/h. When walking, the
+first 20% of sideways travel on either side of centre is ignored.
+At 50 m, a full turn while moving banks the camera by 5°. The maximum bank
+increases gradually to 10° at 150 m. Over the same range, steering smooths
+out, the maximum turn rate drops from 30°/s to 20°/s and throttle becomes linear.
 
-Use A/D to turn, W to advance, S to brake, Q/E to lower or raise the target,
-Space to toggle cruise and Escape to pause. The height beside the mode controls is the
-target above bare ground. The middle stick ignores the first 20% of sideways travel
-on either side of centre. Steering increases proportionally beyond that point.
+Use A/D to turn, W to advance, S to brake, Space to toggle cruise and Escape
+to pause. Arrow keys also control movement when a slider is not focused.
+The left slider controls camera pitch from −60° to +60°. Dragging or zooming
+the map pauses movement. Choose a departure or Reset view to return.
+Movement pauses when the window loses focus.
 
-Swisstopo Walk keeps the camera at least 25 cm above the roof height map,
-even when 3D scenery is hidden. The camera climbs only when that minimum
-exceeds the terrain target. Trees do not affect movement or height.
-
-A worker reads nearby swisstopo building geometry into a 128 m square grid
-at 0.25 m resolution. Roof edges include a 40 cm margin. Movement waits
+Swisstopo keeps the walking camera at least 25 cm above the roof height
+map, even when 3D scenery is hidden. Trees do not raise the camera.
+A worker samples nearby buildings into a 512 × 512 grid. At street level it
+covers 128 m at 0.25 m resolution. Higher targets expand coverage to keep
+up with faster movement. Roof edges include a 40 cm margin. Movement waits
 while coverage for the next step is unavailable.
 Run `npm run test:walk` for Chrome checks in Interlaken.
 
@@ -619,9 +630,9 @@ fullscreen exit does not prompt again until the next landscape transition. The
 viewer and photo editor share this behavior; desktop and unsupported browsers
 continue normally. Run `npm run test:fullscreen` for the rotation/browser checks.
 
-Search and **Mein Standort** sit at top left, with **Ansicht** below. Altitude
-above sea level and speed appear at top right; compact flight controls sit at
-bottom right. Location requires browser permission and a secure context. The
+Search and **Mein Standort** sit at top left, with **Ansicht** below. The top-right
+box shows target height, altitude above sea level and speed. Compact flight controls
+sit at bottom right. Location requires browser permission and a secure context. The
 Swisstopo version starts with nearby detail enabled unless `detail=0` is supplied.
 Real-device camera/browser behavior and mobile GPU performance still need field
 validation.

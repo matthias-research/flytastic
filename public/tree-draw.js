@@ -44,6 +44,9 @@ float grain(vec3 p){
     mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);
 }
 void main(){
+  // One pixel in the tree's local coordinates. Filter subpixel detail before
+  // the coverage discard so adjacent fragments agree on the derivatives.
+  float pixel=max(length(dFdx(v_position)),length(dFdy(v_position)));
   float threshold=coverageThreshold();
   if(threshold<v_coverage.x||threshold>=v_coverage.y)discard;
   vec3 color=v_tint;
@@ -54,15 +57,28 @@ void main(){
   float light=.72+.34*max(0.0,sun)+.12*dot(n,up);
   if(v_surface.z<.5){
     vec3 bark=v_position*vec3(380.,380.,42.);
-    float ridge=grain(bark+grain(bark*.25)*2.);
-    color=vec3(.335,.245,.17)*(.53+.63*ridge+.31*grain(bark*2.9));
+    float detail=1.-smoothstep(.5,1.5,pixel*380.);
+    float barkLight=1.;
+    if(detail>0.){
+      float ridge=grain(bark+grain(bark*.25)*2.);
+      barkLight+=detail*(.63*(ridge-.5)+.31*(grain(bark*2.9)-.5));
+    }
+    color=vec3(.335,.245,.17)*barkLight;
   }else if(v_surface.z>1.5){
     vec4 leaf=texture(u_foliage,v_surface.xy);
     if(leaf.a<.43)discard;
     color*=.65+.77*leaf.r/leaf.a;
     light+=.18*max(-sun,0.);
   }else{
-    float patchiness=grain(v_position*113.)+.55*grain(v_position*274.);
+    // Unfiltered noise in the cutout makes entire pixels flash between
+    // leaf and sky in motion. Keep broad clusters as the fine gaps shrink.
+    float coarse=1.-smoothstep(.5,1.5,pixel*18.);
+    float detail=1.-smoothstep(.5,1.5,pixel*113.);
+    float fine=1.-smoothstep(.5,1.5,pixel*274.);
+    float patchiness=.775;
+    if(coarse>0.)patchiness+=.5*coarse*(1.-detail)*(grain(v_position*18.)-.5);
+    if(detail>0.)patchiness+=detail*(grain(v_position*113.)-.5);
+    if(fine>0.)patchiness+=.55*fine*(grain(v_position*274.)-.5);
     if(patchiness<.58)discard;
     color*=.38+.68*patchiness;
   }

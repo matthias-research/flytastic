@@ -7,7 +7,7 @@ const make=(sample=()=>0,position={})=>new FlightController({east:632000,north:1
 const run=(c,seconds,fps=60)=>{for(let i=0;i<seconds*fps;i++)c.step(1/fps);};
 
 test('speed follows clearance, obeys the speed limit, and throttle cannot reverse',()=>{
-  for(const [height,speed] of [[0,1000],[100,1000],[550,3000],[1000,5000],[2000,5000]])assert.equal(maximumFlightSpeed(height),speed);
+  for(const [height,speed] of [[2,20],[49,490],[50,500],[51,510],[100,1000],[550,3000],[1000,5000],[2000,5000]])assert.equal(maximumFlightSpeed(height),speed);
   const c=make(()=>1000,{height:1550});c.step(0);assert.equal(c.speed,3000);
   c.speedLimit=270;assert.equal(c.speed,270);
   c.y=.5;run(c,2);assert.equal(c.state.velocity,.5);
@@ -22,6 +22,42 @@ test('turns bank smoothly and release levels out while cruise keeps heading',()=
   c.x=0;run(c,4);assert.ok(Math.abs(c.state.roll)<1e-6);
   const after=c.state.heading,north=c.state.north;run(c,1);
   assert.equal(c.state.heading,after);assert.ok(c.state.north>north);
+});
+
+test('manual height changes respond promptly and ease into the target at different frame rates',()=>{
+  for(const [from,to,seconds] of [[2,10,.3],[40,5,.7],[2,50,.9],[650,75,.9],[75,500,1.2],[500,2000,1.4]]){
+    for(const fps of [30,60,120]){
+      const c=make(()=>500,{height:500+from});
+      c.setTargetHeight(to);
+      const progress=()=>(c.state.height-500-from)/(to-from);
+      c.step(1/fps);
+      assert.ok(progress()>0&&progress()<.35,'The first frame moves smoothly');
+      run(c,seconds-1/fps,fps);
+      assert.ok(progress()>.95&&progress()<1,'Most of the change completes without snapping');
+      run(c,4,fps);
+      assert.ok(Math.abs(c.state.height-500-to)<.01);
+    }
+  }
+});
+
+test('reversing the height slider immediately changes direction without overshoot',()=>{
+  const c=make(()=>0,{height:75});
+  c.setTargetHeight(1000);run(c,.2);
+  const peak=c.state.height;
+  c.setTargetHeight(50);c.step(1/60);
+  assert.ok(c.state.height<peak&&c.state.height>50);
+  run(c,1);
+  assert.ok(c.state.height>50&&c.state.height-50<(peak-50)*.05);
+});
+
+test('changing height leaves terrain smoothing independent of slider response',()=>{
+  let ground=0;
+  const adjusting=make(()=>ground,{height:200}),level=make(()=>ground,{height:500});
+  const flat=make(()=>0,{height:200});
+  for(const c of [adjusting,level,flat]){c.setTargetHeight(500);run(c,.1);}
+  ground=40;
+  for(const c of [adjusting,level,flat])run(c,.5);
+  assert.ok(Math.abs((adjusting.state.height-flat.state.height)-(level.state.height-500))<1e-8);
 });
 
 test('target clearance follows changing ground smoothly and tolerates missing samples',()=>{

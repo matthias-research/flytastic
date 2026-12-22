@@ -47,15 +47,15 @@ function setup(distances,mode='parallel',frameMs=500){
     treeColors:[features.flatMap(f=>f.color)]};
   const entries=new Map([[{boundingSphere:{center:{x:0,y:0,z:0},radius:150}},e]]);
   const draws=[];
-  let frame=0;
+  let frame=0,now=0;
   const draw={ready:false,begin(){draws.length=0;return this.ready;},add(t,close,lo,hi){draws.push([t.id,close,lo,hi]);},dispose(){this.disposed=true;}};
   const layer=createTreeDetail(C,viewer,{status:{mode}},{makeDraw:()=>draw});
-  function step(walking=true,enabled=true,radius=100,sceneryRadius=800){
+  function step(walking=true,enabled=true,radius=100,sceneryRadius=800,elapsed=frameMs){
     e.visibleFrame=frame++;
-    layer.begin(entries,frame,frame*frameMs,walking,enabled,radius,sceneryRadius);layer.visible(e);
+    now+=elapsed;layer.begin(entries,frame,now,walking,enabled,radius,sceneryRadius);layer.visible(e);
   }
   step();draw.ready=true;
-  return {eye,camera:viewer.camera,features,draws,step,layer,draw};
+  return {eye,camera:viewer.camera,features,draws,step,layer,draw,trees:e.trees[0]};
 }
 
 test('level 2 reaches the trunk, then blends into intermediate trees before the source returns',()=>{
@@ -88,25 +88,38 @@ test('no suppression before upload, complementary transitions and full restorati
   layer.dispose();assert.equal(draw.disposed,true);
 });
 
-test('dense tiles give priority to nearby trees and obey separate walking and flight limits',()=>{
-  const {layer,features,step}=setup(Array.from({length:200},(_,i)=>20-i/10));
-  step();
-  assert.deepEqual(layer.status,{close:160,medium:40});
-  assert.equal(features[0].show,false);assert.equal(features.at(-1).show,false);
-  step(false);
-  assert.deepEqual(layer.status,{close:64,medium:128});
-  assert.equal(features[0].show,true);assert.equal(features.at(-1).show,false);
+test('a 75 m forest flight keeps small and large trees detailed across 100 m boundaries',()=>{
+  const {eye,layer,features,trees,draws,step}=setup(Array.from({length:3000},(_,i)=>25+i/5),'parallel',16);
+  eye.z=75;
+  for(let i=0;i<features.length;i++)trees[i*10+3]=i%2?5:24;
+  for(const x of [0,10,48,100,155,218]){
+    eye.x=x;
+    step(false,true,1000,800);
+    assert.deepEqual(layer.status,{close:3000,medium:0});
+    assert.ok(features.every(f=>!f.show));
+    assert.ok(draws.every(([,close,lo,hi])=>close&&lo===0&&hi===16));
+  }
   step(false,false);assert.ok(features.every(f=>f.show));
 });
 
-test('full near bands and offscreen trees cannot exhaust the slider range',()=>{
+test('when the close buffer fills, the nearest trees win regardless of scan order',()=>{
+  const {layer,step,draws}=setup(Array.from({length:8000},(_,i)=>800-i/10));
+  step(false,true,1000,1500);
+  assert.ok(layer.status.close>5000&&layer.status.close<=6144);
+  assert.ok(layer.status.medium>0);
+  assert.ok(layer.farthestMeters<=615);
+  assert.ok(draws.filter(([id])=>id>3000).every(([,close,lo,hi])=>close&&lo===0&&hi===16));
+  assert.ok(draws.filter(([id])=>id<1000).every(([,close])=>!close));
+});
+
+test('offscreen trees do not consume the slider range in any mode',()=>{
   const distances=[...Array(300).fill(-15),...Array(300).fill(45),180,295,960];
-  for(const [walking,sceneryRadius,limit] of [[true,1500,160],[false,0,256],[false,1500,64]]){
+  for(const [walking,sceneryRadius] of [[true,1500],[false,0],[false,1500]]){
     const {camera,features,step,layer}=setup(distances,'parallel',16);
     camera.directionWC={x:1,y:0,z:0};
     camera.frustum={computeCullingVolume:(_,dir)=>({planes:[{...dir,w:0}]})};
     step(walking,true,100,sceneryRadius);
-    assert.equal(layer.status.close,limit);
+    assert.equal(layer.status.close,300);
     assert.equal(layer.farthestMeters,45);
     assert.equal(layer.farthestIntermediateMeters,960);
     assert.ok(features.slice(0,300).every(f=>f.show));
@@ -122,12 +135,19 @@ test('full near bands and offscreen trees cannot exhaust the slider range',()=>{
   }
 });
 
-test('Fly keeps the source trees on slow frames or without parallel compilation, Walk still works',()=>{
+test('brief stutters keep the forest intact and sustained load reduces distant detail first',()=>{
   for(const mode of ['native','parallel']){
-    const {features,step}=setup([10],mode);
-    step(false);
-    assert.equal(features[0].show,mode==='native');
-    step(false);step(false);assert.equal(features[0].show,true);
-    step(true);assert.equal(features[0].show,false);
+    const {features,step,layer,draws}=setup(Array.from({length:2000},(_,i)=>i/3),mode,50);
+    const fly=ms=>step(false,true,1000,800,ms);
+    for(let i=0;i<5;i++)fly(50);
+    assert.deepEqual(layer.status,{close:2000,medium:0});
+    for(let i=0;i<70;i++)fly(50);
+    assert.ok(layer.status.close>600&&layer.status.close<=768);
+    assert.ok(layer.status.medium>0&&features.at(-1).show);
+    assert.equal(draws.filter(([id,close,,hi])=>id<500&&close&&hi===16).length,500);
+    for(let i=0;i<250;i++)fly(30);
+    assert.ok(layer.status.close<=768);
+    for(let i=0;i<380;i++)fly(20);
+    assert.deepEqual(layer.status,{close:2000,medium:0});
   }
 });

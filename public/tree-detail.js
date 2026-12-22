@@ -1,20 +1,24 @@
 import {createTreeDraw} from './tree-draw.js';
 import {DETAIL} from './near-detail-policy.js';
 
-const bandWidth=100,outerRange=1500,maxPerBand=256,intermediateFactor=3;
-const capacity={close:maxPerBand*10,medium:maxPerBand*intermediateFactor*outerRange/bandWidth};
+const outerRange=1500;
+// Shared instance buffers for the whole view. A tree in a crossfade can
+// occupy a slot in both buffers, so bound the total by the larger buffer.
+const capacity={close:6144,medium:12288};
 const steps=t=>Math.round(16*Math.max(0,Math.min(1,t)));
 
 // A tile can straddle the camera or extend well past the edges of the view.
 // Test individual crowns/trunks before spending a slot on them. The bounding
 // sphere encloses the source and replacement meshes, including the roots.
-function inView(v,i,planes){
+function inView(v,i,planes,distance){
   if(!planes)return true;
   const scale=v[i+3],h=.44*scale;
   const x=v[i]+h*(v[i+5]*v[i+9]-v[i+6]*v[i+8]);
   const y=v[i+1]+h*(v[i+6]*v[i+7]-v[i+4]*v[i+9]);
   const z=v[i+2]+h*(v[i+4]*v[i+8]-v[i+5]*v[i+7]);
-  for(const p of planes)if(p.x*x+p.y*y+p.z*z+p.w<-.58*scale)return false;
+  // Cover the motion allowed between selection updates at the viewport edges.
+  const radius=.58*scale+4+distance*.02;
+  for(const p of planes)if(p.x*x+p.y*y+p.z*z+p.w< -radius)return false;
   return true;
 }
 
@@ -44,16 +48,34 @@ export function sourceColor(rgb,id,coverage){
 }
 
 export function createTreeDetail(C,viewer,warmup,{makeDraw=createTreeDraw}={}){
-  let draw,selected=new Map(),lastEye,lastDirection,lastTime=-Infinity,lastLimit,lastRadius,lastOuter;
-  let closeCount=0,mediumCount=0,farthest=0,farthestIntermediate=0,previousTime,slowFrames=0,retryAt=0;
-  const parallel=warmup?.status.mode!=='native';
-  function choose(entries,frame,eye,radius,outer,limit){
-    const tiles=[],bands=Array.from({length:Math.ceil(outer/bandWidth)},()=>({trees:[],cutoff:Infinity}));
-    const totalLimit=limit*intermediateFactor;
+  let draw,selected=new Map(),lastEye,lastDirection,lastTime=-Infinity,lastRadius,lastOuter;
+  let closeCount=0,mediumCount=0,farthest=0,farthestIntermediate=0;
+  let previousTime,slowMs=0,fastMs=0,quality=1;
+  const counts=new Uint32Array(outerRange);
+  // Keep the nearby forest intact under sustained load. Short stalls during
+  // streaming never switch the whole view back to the source trees.
+  function updateBudget(now){
+    const dt=now-previousTime;previousTime=now;
+    slowMs=dt>34&&dt<250?slowMs+dt:0;
+    fastMs=dt>0&&dt<24?fastMs+dt:0;
+    if(slowMs>500)quality=Math.max(.125,quality*Math.exp(-dt/1200));
+    if(fastMs>2000)quality=Math.min(1,quality*Math.exp(dt/4000));
+  }
+  // Find the distance containing the nearest complete metres of forest.
+  // This avoids sorting thousands of instances or choosing by tree size.
+  function rangeFor(radius,slots){
+    for(let m=0;m<radius;m++){
+      slots-=counts[m];
+      if(slots<0)return m;
+    }
+    return radius;
+  }
+  function choose(entries,frame,eye,radius,outer){
+    const tiles=[],trees=[];
+    counts.fill(0);
     const camera=viewer.camera;
     const planes=camera.frustum?.computeCullingVolume(eye,camera.directionWC,camera.upWC).planes;
-    const byRank=(a,b)=>a.rank-b.rank;
-    let budget=DETAIL.maxFeatures*bands.length;
+    let budget=DETAIL.maxFeatures*Math.ceil(outer/100);
     // Visit nearby tiles first so a large radius cannot exhaust the scan
     // budget on distant forests before reaching the trees beside the camera.
     for(const [tile,e] of entries){
@@ -69,38 +91,28 @@ export function createTreeDetail(C,viewer,warmup,{makeDraw=createTreeDraw}={}){
         for(let index=0;index<values.length&&budget>0;index+=10,budget--){
           const distance=treeDistance(values,index,eye);
           if(!(distance<outer&&values[index+3]>0&&values[index+3]<100))continue;
-          // A dense stand in the first 100 m must not consume the slots for
-          // every subsequent 100 m when the user extends the range.
-          const band=bands[Math.floor(distance/bandWidth)];
-          // Preserve the nearest trunks. Beyond them favor larger crowns
-          // across the band instead of drawing a thin ring at its inner edge.
-          const rank=distance<bandWidth?distance:distance/values[index+3];
-          if(rank>=band.cutoff||!inView(values,index,planes))continue;
-          const candidates=band.trees;
-          candidates.push({e,part,values,index,id:index/10,distance,rank,rgb:e.treeColors[part]});
-          if(candidates.length===2*totalLimit){
-            candidates.sort(byRank);candidates.length=totalLimit;
-            band.cutoff=candidates[totalLimit-1].rank;
-          }
+          if(!inView(values,index,planes,distance))continue;
+          counts[Math.floor(distance)]++;
+          trees.push({e,part,values,index,id:index/10,distance,rgb:e.treeColors[part]});
         }
       }
       if(!budget)break;
     }
     const next=new Map();
-    for(const {trees} of bands){
-      trees.sort(byRank);
-      const count=Math.min(trees.length,totalLimit);
-      for(let i=0;i<count;i++){
-        const tree=trees[i],{e,index,values,distance,part,id}=tree;
-        // Complementary opaque pixel masks. Nearby trees crossfade to the
-        // lighter mesh first, then to the source over the last 10% of range.
-        tree.coverage=steps((outer-distance)/(outer*.1));
-        if(!tree.coverage)continue;
-        tree.close=i<limit?Math.min(tree.coverage,steps((radius-distance)/Math.min(60,radius*.25))):0;
-        tree.variant=treeVariant(values[index],values[index+1],values[index+2]);
-        if(!next.has(e))next.set(e,new Map());
-        next.get(e).set(part*DETAIL.maxFeatures+id,tree);
-      }
+    const end=rangeFor(outer,capacity.medium*quality);
+    const closeEnd=rangeFor(Math.min(radius,outer),capacity.close*quality);
+    const fade=Math.min(60,closeEnd*.25);
+    for(const tree of trees){
+      const {e,index,values,distance,part,id}=tree;
+      if(distance>=end)continue;
+      // Fade at the effective distance limits, including when a dense forest
+      // fills the buffers. Small trees get the same treatment as their neighbours.
+      tree.coverage=steps((end-distance)/(end*.1));
+      if(!tree.coverage)continue;
+      tree.close=distance<closeEnd?Math.min(tree.coverage,steps((closeEnd-distance)/fade)):0;
+      tree.variant=treeVariant(values[index],values[index+1],values[index+2]);
+      if(!next.has(e))next.set(e,new Map());
+      next.get(e).set(part*DETAIL.maxFeatures+id,tree);
     }
     return next;
   }
@@ -112,29 +124,22 @@ export function createTreeDetail(C,viewer,warmup,{makeDraw=createTreeDraw}={}){
   return {
     begin(entries,frame,now,walking,enabled,radius=100,sceneryRadius=0){
       closeCount=mediumCount=farthest=farthestIntermediate=0;
-      const flying=!walking&&sceneryRadius>0;
       const outer=Math.min(outerRange,sceneryRadius||outerRange);
-      // Avoid synchronous first-use compilation in Fly. Back off for five
-      // seconds if the viewer is already struggling to sustain 30 fps.
-      const elapsed=now-previousTime;previousTime=now;
-      slowFrames=flying&&elapsed>34?slowFrames+1:0;
-      if(slowFrames>=3)retryAt=now+5000;
-      const active=enabled&&(!flying||(parallel&&now>=retryAt));
-      const ready=draw?.begin(active,outer);
-      if(!active){selected.clear();lastEye=undefined;return;}
+      const ready=draw?.begin(enabled,outer);
+      if(!enabled){selected.clear();lastEye=previousTime=undefined;return;}
+      updateBudget(now);
       const eye=viewer.camera.positionWC,direction=viewer.camera.directionWC;
-      const limit=flying?64:walking?160:maxPerBand;
-      if(lastEye&&limit===lastLimit&&radius===lastRadius&&outer===lastOuter&&now-lastTime<250){
+      if(lastEye&&radius===lastRadius&&outer===lastOuter&&now-lastTime<250){
         const delta=C.Cartesian3.distance(eye,lastEye);
         const turned=direction&&(!lastDirection||C.Cartesian3.distance(direction,lastDirection)>.02);
         if(!turned&&(delta<.5||(delta<4&&now-lastTime<40)))return;
       }
-      selected=choose(entries,frame,eye,radius,outer,limit);
+      selected=choose(entries,frame,eye,radius,outer);
       if(selected.size&&!draw)draw=makeDraw(C,viewer,warmup,capacity);
       if(!ready)selected.clear();
       lastEye=C.Cartesian3.clone(eye,lastEye);lastTime=now;lastRadius=radius;
       if(direction)lastDirection=C.Cartesian3.clone(direction,lastDirection);
-      lastLimit=limit;lastOuter=outer;
+      lastOuter=outer;
     },
     // Cesium fires tileVisible just before updating its feature texture.
     // Draw and suppress originals only for the same set of visible tiles.
