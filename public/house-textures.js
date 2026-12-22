@@ -1,6 +1,7 @@
 import {loadHouseModel} from './house-geometry.js';
 import {housesOverlap,sourceMembers} from './house-source.js';
 import {extractBuilding} from './house-building.js';
+import {facadeStyle} from './building-appearance.js';
 
 // One manifest fetch per detail session; full geometry/images only for resident tiles.
 export function createHouseTextures(C,viewer,shaderFactory,warmup,excludeHouse) {
@@ -24,11 +25,15 @@ export function createHouseTextures(C,viewer,shaderFactory,warmup,excludeHouse) 
         const record=await response.json();if(!record||disposed||entry.dead){count--;continue;}
         const buffer=await (await fetch(entry.blob,{signal:entry.textureAbort.signal})).arrayBuffer();
         const atlas=record.atlas?new URL(record.atlas,location.href).href:undefined;
-        const {house}=await extractBuilding(record.source,buffer,entry.textureAbort.signal,{house:record.house,colors:record.colors,atlas});
+        const members=sourceMembers(record.source);
+        const features=members.map(m=>{const part=entry.parts[m.part];return part&&m.feature<part.featuresLength?part.getFeature(m.feature):undefined;});
+        if(features.some(f=>!f)){count--;continue;}
+        const first=features[0],{part,feature}=record.source;
+        const style=facadeStyle(first.getProperty('UUID')||first.getProperty('gml:id'),first.getProperty('EGID')||`${entry.tile.url}:${part}:${feature}`);
+        const roofs=Object.fromEntries(members.map((m,i)=>[m.part+':'+m.feature,features[i].color.toBytes().slice(0,3)]));
+        const {house}=await extractBuilding(record.source,buffer,entry.textureAbort.signal,{house:record.house,colors:record.colors,atlas,style,roofs});
         if(disposed||entry.dead){count--;continue;}
         record.house=house;
-        const features=sourceMembers(record.source).map(m=>{const part=entry.parts[m.part];return part&&m.feature<part.featuresLength?part.getFeature(m.feature):undefined;});
-        if(features.some(f=>!f)){count--;continue;}
         const shader=shaderFactory(record);owned={shader,entry,ready:false,gpuPending:new Set(),canDraw:entry.canDraw};entry.customModels.push(owned);
         owned.onGpuReady=()=>{if(entry.dead||disposed)return;owned.ready=true;for(const feature of features)feature.color=new C.Color(1,1,1,0);};
         const model=await loadHouseModel(C,viewer,record.house,record.atlas,{customShader:shader,colors:record.colors,id:{houseSource:item.source}});owned.model=model;

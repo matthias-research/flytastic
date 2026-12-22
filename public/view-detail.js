@@ -75,7 +75,7 @@ export function createViewDetail(C,viewer,{enabled=true,materialDetail=true}={})
           console.warn('Scenery hidden until sampled colors are available:',data.error||'Feature/color mismatch');return;
         }
         if(data.trees?.some(Boolean)){entry.trees=data.trees;entry.treeColors=data.colors.map(rgb=>Uint8Array.from(rgb));}
-        entry.colors=data.colors;entry.part=0;entry.feature=0;completed++;if(data.cached)cached++;
+        entry.colors=data.colors;entry.facades=data.facades;entry.part=0;entry.feature=0;completed++;if(data.cached)cached++;
       };
       worker.onerror=()=>{failures++;worker?.terminate();worker=undefined;if(busy)busy.loading=false;busy=undefined;retryAt=performance.now()+30000;};
     }catch{retryAt=performance.now()+30000;}
@@ -103,7 +103,7 @@ export function createViewDetail(C,viewer,{enabled=true,materialDetail=true}={})
         // Warm the actual shaders while retaining every draw command until all
         // feature colors are installed. Never render the source/default palette.
         entry.canDraw=()=>entry.ready&&inRadius(tile);
-        for(const part of parts)if(part._model)entry.detachModels.push(warmup.attach(part._model,entry));
+        for(const [i,part] of parts.entries())if(part._model)entry.detachModels.push(warmup.attach(part._model,entry,i));
         if(!entry.detachModels.length)entry.gpuReady=true;
       });
       root.removeUnload=tileset.tileUnload.addEventListener(drop);

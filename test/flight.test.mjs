@@ -18,7 +18,7 @@ test('speed follows clearance, obeys the speed limit, and throttle cannot revers
 test('turns bank smoothly and release levels out while cruise keeps heading',()=>{
   const c=make();c.cruise=true;c.x=1;run(c,3);
   assert.ok(c.state.roll>.17&&c.state.roll<=10*Math.PI/180);
-  const heading=c.state.heading;run(c,1);assert.ok(Math.abs(c.state.heading-heading-10*Math.PI/180)<1e-8);
+  const heading=c.state.heading;run(c,1);assert.ok(Math.abs(c.state.heading-heading-20*Math.PI/180)<1e-8);
   c.x=0;run(c,4);assert.ok(Math.abs(c.state.roll)<1e-6);
   const after=c.state.heading,north=c.state.north;run(c,1);
   assert.equal(c.state.heading,after);assert.ok(c.state.north>north);
@@ -65,10 +65,12 @@ test('higher clearances smooth terrain more and respond more slowly',()=>{
 });
 
 test('flight is stable across frame rates, suspension gaps, and model boundaries',()=>{
-  const a=make(),b=make();for(const c of [a,b]){c.cruise=true;c.x=.5;}
-  run(a,4,30);run(b,4,120);assert.ok(Math.abs(a.state.heading-b.state.heading)<.005);
-  assert.ok(Math.hypot(a.state.east-b.state.east,a.state.north-b.state.north)<5);
-  const before=a.state.north;a.step(60);assert.ok(Math.abs(a.state.north-before)<300);
+  for(const x of [-1,.5,1]){
+    const a=make(),b=make();for(const c of [a,b]){c.cruise=true;c.x=x;}
+    run(a,4,30);run(b,4,120);assert.ok(Math.abs(a.state.heading-b.state.heading)<.005);
+    assert.ok(Math.hypot(a.state.east-b.state.east,a.state.north-b.state.north)<5);
+    const before=a.state.north;a.step(60);assert.ok(Math.abs(a.state.north-before)<300);
+  }
   const edge=new FlightController({east:0,north:0,height:650,heading:0,pitch:0,roll:0},()=>0,[-20,-20,20,20]);
   edge.cruise=true;run(edge,1);assert.equal(edge.state.north,20);assert.equal(edge.cruise,false);assert.equal(edge.state.velocity,0);assert.equal(edge.boundaryReached,true);
 });

@@ -73,8 +73,10 @@ async function colorsFor(tile,buffer,signal) {
   // edition participate in identity. Geometry always retains HTTP cache rules.
   const cacheKey=new URL(`/near-colors/v1/${new Date().toISOString().slice(0,7)}/${encodeURIComponent(tile.url+JSON.stringify(tile.frame))}`,self.location.origin).href;
   let cache,hit;try{cache=await caches.open('flytastic-detail-colors');hit=await cache.match(cacheKey);}catch{}
-  if(hit)return {colors:await hit.json(),cached:true};
-  const samples=tile.kind==='trees'?treeSamples(buffer,tile.frame):await buildingSamples(buffer,tile.frame,draco,tile.upAxis);
+  if(hit&&tile.kind==='trees')return {colors:await hit.json(),cached:true};
+  const facades=tile.kind==='houses'?{url:tile.url,cached:Boolean(hit),parts:[]}:undefined;
+  const samples=tile.kind==='trees'?treeSamples(buffer,tile.frame):await buildingSamples(buffer,tile.frame,draco,tile.upAxis,undefined,undefined,facades);
+  if(hit)return {colors:await hit.json(),cached:true,facades:facades.parts};
   if(samples.reduce((n,part)=>n+part.length,0)>DETAIL.maxFeatures)throw Error('Detail feature count exceeds budget');
   const pixels=new Map();
   function points(feature) {
@@ -100,7 +102,7 @@ async function colorsFor(tile,buffer,signal) {
   }));
   if(signal.aborted)throw signal.reason;
   if(cache)try{await cache.put(cacheKey,new Response(JSON.stringify(colors)));const keys=await cache.keys();for(const key of keys.slice(0,Math.max(0,keys.length-128)))await cache.delete(key);}catch{}
-  return {colors,cached:false};
+  return {colors,cached:false,facades:facades?.parts};
 }
 async function walkGrid(east,north){
   const {walkRegion,walkVertex,createWalkGrid}=await import('./walk-surface.js');
@@ -137,7 +139,7 @@ self.onmessage=async({data})=>{
     try {
       if(!data.tile.url.startsWith('https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/'))throw Error('Unexpected building source');
       const buffer=data.buffer||await response(data.tile.url,undefined,16*1024*1024);
-      const triangles=await buildingSamples(buffer,data.tile.frame,draco,data.tile.upAxis,{part:data.part,feature:data.feature});
+      const triangles=await buildingSamples(buffer,data.tile.frame,draco,data.tile.upAxis,{part:data.part,feature:data.feature,roofs:data.texture?.roofs});
       if(data.texture){
         // Assemble large custom models here. Only the final binary and colour
         // lookup cross back to the viewer, never the expanded geometry.
@@ -145,11 +147,13 @@ self.onmessage=async({data})=>{
         const {prepareHouse,houseGeometry}=await import('./house-geometry.js');
         const {packGlb}=await import('./house-export.js');
         const {faceColorPixels}=await import('./house-colors.js');
-        const {house,colors,atlas}=data.texture;
+        const {customWallGrid}=await import('./building-appearance.js');
+        const {house,colors,atlas,style}=data.texture;
         const model=house?expandHouse(house,triangles):prepareHouse(triangles,undefined,{pack:false});
         const bytes=packGlb(houseGeometry(model,atlas,{colors})),pixels=faceColorPixels(model,colors);
+        const facade=customWallGrid(model,style);
         const glb=new Blob([bytes],{type:'model/gltf-binary'});
-        self.postMessage({type:'extracted',id:data.id,house:{origin:model.origin,glb,pixels}},[pixels.buffer]);
+        self.postMessage({type:'extracted',id:data.id,house:{origin:model.origin,glb,pixels,facade}},[pixels.buffer,facade.pixels.buffer]);
         return;
       }
       const source=resolveBuildingSource(buffer,data);
@@ -168,17 +172,18 @@ self.onmessage=async({data})=>{
     try {
       self.postMessage({type:'progress',stage:`preparing ${data.tile.kind}`});
       let buffer=await response(data.tile.url,controller.signal,data.colorsOnly?16*1024*1024:DETAIL.maxBytes);
-      const {colors,cached}=await colorsFor(data.tile,buffer,controller.signal);
+      const {colors,cached,facades}=await colorsFor(data.tile,buffer,controller.signal);
+      const transfer=facades?.map(f=>f.pixels.buffer)??[];
       if(data.colorsOnly){
         let trees;
         if(data.treeDetail){
           try{trees=treeTransforms(buffer,data.tile.frame);}catch{/* Keep the original tile. */}
         }
-        if(!controller.signal.aborted)self.postMessage({type:'prepared',id:data.id,colors,cached,trees},trees?.filter(Boolean).map(a=>a.buffer)??[]);
+        if(!controller.signal.aborted)self.postMessage({type:'prepared',id:data.id,colors,cached,trees,facades},trees?.filter(Boolean).map(a=>a.buffer)??transfer);
         return;
       }
       if(data.tile.kind==='trees')buffer=absoluteTreeModels(buffer,data.tile.url);
-      if(!controller.signal.aborted)self.postMessage({type:'prepared',id:data.id,colors,cached,buffer},[buffer]);
+      if(!controller.signal.aborted)self.postMessage({type:'prepared',id:data.id,colors,cached,buffer,facades},[buffer,...transfer]);
     } catch(error){if(!controller.signal.aborted)self.postMessage({type:'prepared',id:data.id,error:String(error.message||error)});}
   }
 };

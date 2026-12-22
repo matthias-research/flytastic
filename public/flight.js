@@ -89,11 +89,16 @@ export class FlightController {
       // Automatic pitch: const previousEast=s.east,previousNorth=s.north,previousHeight=s.height;
       const throttle=clamp(this.y,0,1),motion=throttle>.02?throttle:Number(this.cruise);
       s.velocity=approach(s.velocity,this.walking?walkThrottle(motion):motion,dt/(this.walking ? .15 : .35));
-      const steering=clamp(this.x,-1,1);
+      const steering=clamp(this.x,-1,1),previousTurn=s.turn;
       s.turn=this.walking?walkSteering(steering):approach(s.turn,steering,dt);
-      s.heading=(s.heading+s.turn*radians(this.walking?30:10)*dt+Math.PI*2)%(Math.PI*2);
+      // Flight steering ramps over time. Use the average turn rate and
+      // the heading halfway through the arc to avoid frame-dependent drift.
+      const turn=this.walking?s.turn:(previousTurn+s.turn)*.5;
+      const angle=turn*radians(this.walking?30:20)*dt;
+      s.heading=(s.heading+angle+Math.PI*2)%(Math.PI*2);
+      const direction=this.walking?s.heading:s.heading-angle*.5;
       const distance=s.velocity*this.speed/3.6*dt;
-      let east=s.east+Math.sin(s.heading)*distance,north=s.north+Math.cos(s.heading)*distance;
+      let east=s.east+Math.sin(direction)*distance,north=s.north+Math.cos(direction)*distance;
       if(this.bounds) {
         const [west,south,right,top]=this.bounds;
         const x=clamp(east,west,right),y=clamp(north,south,top);

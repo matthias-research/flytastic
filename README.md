@@ -226,9 +226,17 @@ Run `npm run test:osm` for the Chrome check. Screenshots go to `.local/osm-check
 
 **Häuser und Bäume** starts enabled in Swisstopo and can be disabled under
 **Ansicht**. Direct links can use `detail=1` or `detail=0`. The layer uses the same
-revisioned official building and vegetation geometry as SwissExplorer. Untouched
-houses retain their sampled roof and neutral wall colors; selection outlines and
-community photo textures are added by the texturing workflow.
+revisioned official building and vegetation geometry as SwissExplorer. Roofs
+keep their SWISSIMAGE colors. Across Switzerland each building gets a stable
+wall color from a 24-color palette, keyed by its source UUID, then its EGID
+or tile and feature ID if needed. Colors and windows are simulated. At close
+range windows include recessed frames, panes and sills. They fade between
+280 and 650 m, or sooner when viewed at a shallow angle.
+
+The scenery applies these defaults only to unpainted surfaces. Photo pixels
+cover the base according to their opacity, including on partially textured
+houses. No generated detail is saved to a community record, baked into an
+atlas or included in the editing and export workflow.
 
 In Walk and the default Fly view, nearby trees use four procedural broadleaf
 and conifer variants. They inherit swisstopo's position, rotation, scale and
@@ -287,9 +295,9 @@ compilation may briefly pause a frame. Unsupported Cesium versions still retain
 the photographic terrain. Switching the layer off restores model callbacks and
 releases unfinished shader preparation.
 
-With nearby detail enabled, expand **House appearance · debug** to tune the
-brightness of both symmetric lights together (0–300%), ambient light (0–200%),
-and the shared wall color. Changes update shader uniforms immediately, including
+With nearby detail enabled, expand **Building lighting** to tune the
+brightness of both lights together (0–300%), ambient light (0–200%),
+and the tint of the generated wall colors. Changes update shader uniforms immediately, including
 newly arriving houses, without rebuilding geometry or shaders. Roof photo colors
 are retained; the brightness controls affect roofs and walls. Trees keep their
 existing appearance. Values are saved in the URL as `houseLights`, `houseAmbient`
@@ -299,8 +307,13 @@ and `houseWalls`, survive reloads and detail toggles, and can be restored with
 An isolated worker discovers nearby tiles in the source manifests, inspects
 model bytes, decodes roof geometry and samples SWISSIMAGE. Roof colors use
 area-weighted samples inside the largest roof triangles, rejecting brightness
-outliers. Walls use a neutral color because aerial imagery cannot reliably
-capture facades. Trees reuse SwissExplorer's canopy sampling and woodland color
+outliers. The worker groups adjoining vertical triangles into walls and fits
+whole window columns and rows below the eaves. Narrow walls, short spans and
+parts with ambiguous or oversized wall meshes keep the palette alone. An
+RGBA8 lookup for each resident part stores one color per feature and one
+window coordinate pair per wall vertex. It uses the existing geometry and
+requires no separate imagery requests or window draw calls.
+Trees reuse SwissExplorer's canopy sampling and woodland color
 constraints. The shapes remain opaque, with a short ordered-pixel transition;
 colors are ready before geometry is revealed. Photo colors use zoom 17, while the existing terrain imagery
 retains zoom 16; acquisition differences, shadows and silhouettes can still
@@ -505,9 +518,10 @@ Typing a search leaves the navigation mode unchanged until you select a result.
 Native Cesium camera inputs stay disabled so a shared
 terrain-anchored controller can preserve the same camera through every handoff.
 
-Use **Start cruise**, Space, or the flight joystick
-to fly; Escape pauses. W/A/S/D and arrow keys control movement, Q/E adjust target
-clearance. The left vertical control sets camera pitch (−60° to +60°), and the
+Use **Start cruise**, Space, or the flight joystick to fly. Escape pauses.
+W/A/S/D and arrow keys control movement. At full steering input, **Fliegen**
+turns up to 20°/s. Q/E adjust target clearance.
+The left vertical control sets camera pitch (−60° to +60°), and the
 right vertical control sets height above the terrain. Pitch stays where you set
 it while terrain-following adjusts altitude. The automatic pitch calculation is
 commented out in `public/flight.js` for reference. Choose a

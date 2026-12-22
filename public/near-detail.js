@@ -1,5 +1,6 @@
-import {houseColorUniforms,houseColorFragment} from './house-colors.js';
-import {buildingNoiseTexture,BUILDING_FINISH_GLSL,BUILDING_LIGHTING_GLSL} from './building-appearance.js';
+import {houseColorUniforms,houseColorSample} from './house-colors.js';
+import {buildingNoiseTexture,BUILDING_FINISH_GLSL,BUILDING_LIGHTING_GLSL,
+  facadeUniform,FACADE_VERTEX,FACADE_FRAGMENT} from './building-appearance.js';
 import {COVERAGE_GLSL,TREE_FINISH_GLSL,treeTextureDefine} from './tree-finish.js';
 import {DETAIL,TILE_DETAIL,detailNear,regionDistance} from './near-detail-policy.js';
 import {createDetailShaderWarmup} from './near-detail-shaders.js';
@@ -23,9 +24,13 @@ export function createSceneryShader(C,kind,appearance,terrain,houseRecord,materi
         #endif
         v_treeReference=original.positionMC;
       }`,
-    }:{}),
+    }:{
+      varyings:{v_windowCell:C.VaryingType.VEC2},
+      vertexShaderText:FACADE_VERTEX,
+    }),
     uniforms:{...(kind==='textured'?houseColorUniforms(C,houseRecord.house,houseRecord.colors,Boolean(houseRecord.atlas)):{}),u_ready:{type:C.UniformType.FLOAT,value:0},u_age:{type:C.UniformType.FLOAT,value:0},u_layerOpacity:{type:C.UniformType.FLOAT,value:1},u_cameraRadius:{type:C.UniformType.FLOAT,value:0},
       ...(kind!=='trees'?{
+        u_facadeMap:{type:C.UniformType.SAMPLER_2D,value:facadeUniform(C,houseRecord?.house?.facade)},
         u_buildingNoise:{type:C.UniformType.SAMPLER_2D,value:buildingNoiseTexture(C)},
         u_materialDetail:{type:C.UniformType.FLOAT,value:materialDetail?1:0},
         u_houseLights:{type:C.UniformType.FLOAT,value:appearance.lights},
@@ -39,7 +44,7 @@ export function createSceneryShader(C,kind,appearance,terrain,houseRecord,materi
       }:{})},
     fragmentShaderText:`
       ${COVERAGE_GLSL}
-      ${kind!=='trees'?BUILDING_FINISH_GLSL+BUILDING_LIGHTING_GLSL:treeTextureDefine()+TREE_FINISH_GLSL}
+      ${kind!=='trees'?BUILDING_FINISH_GLSL+BUILDING_LIGHTING_GLSL+FACADE_FRAGMENT:treeTextureDefine()+TREE_FINISH_GLSL}
       ${terrain?'bool inDetailTile(vec2 p,vec4 r){return p.x>=r.x&&p.y>=r.y&&p.x<=r.z&&p.y<=r.w;}':''}
       void fragmentMain(FragmentInput fsInput,inout czm_modelMaterial material) {
         vec3 world=(czm_inverseView*vec4(fsInput.attributes.positionEC,1.0)).xyz;
@@ -57,10 +62,18 @@ export function createSceneryShader(C,kind,appearance,terrain,houseRecord,materi
         if(feature.color.a<0.01)discard;
         tint=feature.color.rgb;
         #endif
-        ${kind==='textured'?`float untextured=1.0-material.alpha*u_photoTexture;\n${houseColorFragment}`:''}
-        vec3 color=${kind==='textured'?'material.diffuse':'tint'};
+        vec3 color=tint;
+        ${kind==='textured'?`
+        float untextured=1.0-material.alpha*u_photoTexture;
+        ${houseColorSample}
+        if(facePaint.a<0.5&&untextured>0.0)base=czm_srgbToLinear(facadeColor(0,length(fsInput.attributes.positionEC)));
+        color=mix(material.diffuse,base,untextured);`:''}
         ${kind==='houses'?`bool roof=material.diffuse.r>material.diffuse.g*1.5;
-        if(!roof)color=u_houseWalls;`:''}
+        #ifdef HAS_SELECTED_FEATURE_ID
+        if(!roof)color=facadeColor(feature.id,length(fsInput.attributes.positionEC));
+        #else
+        if(!roof)color=u_houseWalls;
+        #endif`:''}
         vec3 normal=normalize(mat3(czm_inverseView)*fsInput.attributes.normalEC);
         vec3 up=normalize(world),east=normalize(cross(vec3(0,0,1),up)),north=cross(up,east);
         vec3 local=vec3(dot(normal,east),dot(normal,north),dot(normal,up));
@@ -156,7 +169,7 @@ export function createNearDetail(C,viewer,{workerFactory=()=>new Worker(new URL(
         if(data.error){fail(data.error);failed.set(entry.tile.url,performance.now()+30000);busy=undefined;return;}
         error='';if(data.cached)cached++;
         if(terrain)entry.canDraw=applyCellClips;
-        entry.customModels=[];entry.colors=data.colors;entry.blob=URL.createObjectURL(new Blob([data.buffer],{type:'application/octet-stream'}));
+        entry.customModels=[];entry.colors=data.colors;entry.facades=data.facades;entry.blob=URL.createObjectURL(new Blob([data.buffer],{type:'application/octet-stream'}));
         entries.set(entry.tile.url,entry);
         install(entry).catch(e=>{if(!entry.dead){fail(e.message);failed.set(entry.tile.url,performance.now()+30000);drop(entry);}}).finally(()=>{if(busy===entry)busy=undefined;});
       }
@@ -195,9 +208,9 @@ export function createNearDetail(C,viewer,{workerFactory=()=>new Worker(new URL(
       entry.parts=leaves(tile.content);entry.part=0;entry.feature=0;
       entry.gpuPending=new Set();entry.detachModels=[];
       entry.onGpuReady=()=>{entry.born=performance.now();entry.shader.setUniform('u_age',0);};
-      for(const part of entry.parts) {
+      for(const [i,part] of entry.parts.entries()) {
         if(!part._model){entry.invalid=true;fail('Unsupported detail model');return;}
-        entry.detachModels.push(warmup.attach(part._model,entry));
+        entry.detachModels.push(warmup.attach(part._model,entry,i));
       }
       if(entry.parts.length!==entry.colors.length||entry.parts.some((p,i)=>p.featuresLength*3!==entry.colors[i]?.length)) {
         fail('Detail feature/color mismatch');failed.set(entry.tile.url,performance.now()+30000);entry.invalid=true;

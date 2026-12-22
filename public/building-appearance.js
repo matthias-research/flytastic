@@ -1,3 +1,5 @@
+import {buildingUuid} from './house-source.js';
+
 // One deterministic, seamless texture shared by all detailed buildings.
 let noisePixels;
 export function buildingNoiseTexture(C) {
@@ -77,3 +79,195 @@ float buildingLight(vec3 normal, float ambient, float lights) {
   return 0.28 * ambient * sky + lights * (0.90 * key + 0.12 * fill);
 }
 `;
+
+// sRGB plaster colors. Keep most buildings near white, with occasional warm
+// ochre, muted rose, sage and blue-grey. Separate roof/wall batches share UUIDs.
+const palette=[
+  0xeadcc1,0xe6ded4,0xe5e2d6,0xeeddbc,0xe9c69f,0xe0c9b8,0xdae0df,0xd2b9a6,
+  0xcccac1,0xe5e1db,0xcba59a,0xeee7d7,0xdacca5,0xb1bac1,0xc3c9b8,0xd4a880,
+  0xbda998,0xf2eee8,0xe9e1ce,0xebe2c8,0xd7ab95,0xe7c790,0xd7d1c2,0xdcd7cb,
+];
+export function facadeStyle(identity,fallback){
+  const uuid=buildingUuid(identity);
+  let seed;
+  if(uuid)seed=parseInt(uuid.slice(0,6),16);
+  else {
+    const key=String(fallback);
+    seed=2166136261;
+    for(let j=0;j<key.length;j++)seed=Math.imul(seed^key.charCodeAt(j),16777619)>>>0;
+  }
+  const color=palette[seed%palette.length];
+  return [color>>16,(color>>8)&255,color&255,(seed>>>8)&255];
+}
+
+// One RGBA8 texel per feature followed by one per indexed wall vertex.
+// The latter stores two fixed-point coordinates in window cells. A zero
+// texel disables windows (tiny walls, trim and unsupported primitives).
+export function facadePixels(styles,vertices){
+  const size=styles.length+vertices;
+  const width=Math.min(size,1024)||1,height=Math.ceil(size/width)||1;
+  const pixels=new Uint8Array(width*height*4);
+  styles.forEach((style,i)=>pixels.set(style,4*i));
+  return {width,height,pixels};
+}
+function grid(width,height,variant){
+  if(width<2.6||height<2.65)return;
+  const columns=Math.max(1,Math.round(width/(2.45+(variant%5)*.14)));
+  const floors=Math.max(1,Math.round(height/3.2));
+  if(columns>250||floors>125)return;
+  return [columns/width,floors/height];
+}
+function put(pixels,vertex,x,y){
+  const u=Math.round(x*256),v=Math.round(y*256)+32768;
+  const offset=vertex*4;
+  pixels[offset]=u>>8;pixels[offset+1]=u;
+  pixels[offset+2]=v>>8;pixels[offset+3]=v;
+}
+
+// Rotate local mesh coordinates into an east/north/up frame once per tile.
+// Keeping translation out of the projections avoids loss of precision in ECEF.
+function localPositions(points,m){
+  const lon=Math.atan2(m[13],m[12]),lat=Math.atan2(m[14],Math.hypot(m[12],m[13])*(1-.0066943799901413165));
+  const s=Math.sin(lon),c=Math.cos(lon),a=Math.sin(lat),b=Math.cos(lat);
+  const out=new Float32Array(points.length);
+  for(let i=0;i<points.length;i+=3){
+    const x=points[i],y=points[i+1],z=points[i+2];
+    const X=m[0]*x+m[4]*y+m[8]*z,Y=m[1]*x+m[5]*y+m[9]*z,Z=m[2]*x+m[6]*y+m[10]*z;
+    out[i]=c*Y-s*X;
+    out[i+1]=b*Z-a*(c*X+s*Y);
+    out[i+2]=a*Z+b*(c*X+s*Y);
+  }
+  return out;
+}
+
+// Recover the wall runs from the vertical triangles. Draco can split a
+// single planar wall into many disconnected vertices with identical positions.
+// Use the same projection across the run so there is no diagonal seam.
+export function wallGrid(styles,positions,ids,indices,matrix){
+  const result=facadePixels(styles,positions.length/3),p=localPositions(positions,matrix);
+  const corners=new Map(),runs=[];
+  // Join touching, coplanar triangles, even if they arrive in separate
+  // strips. Rounding each triangle's plane independently splits diagonals.
+  function root(run){
+    while(run.parent)run=run.parent;
+    return run;
+  }
+  function join(run,i){
+    const key=Math.round(p[i]*100)+','+Math.round(p[i+1]*100)+','+Math.round(p[i+2]*100);
+    const joint=corners.get(key);
+    for(let c=joint;c;c=c.next){
+      let other=root(c.run);
+      if(other===run)return run;
+      if(run.id!==other.id||Math.abs(run.dx*other.dx+run.dy*other.dy)<.999)continue;
+      if(other.vertices.length>run.vertices.length)[run,other]=[other,run];
+      for(const v of other.vertices)run.vertices.push(v);
+      other.vertices.length=0;other.parent=run;
+      return run;
+    }
+    corners.set(key,{run,next:joint});
+    return run;
+  }
+  for(let i=0;i<indices.length;i+=3){
+    const j=indices[i]*3,k=indices[i+1]*3,l=indices[i+2]*3,id=Math.round(ids[indices[i]]);
+    if(!styles[id])continue;
+    const x=p[k]-p[j],y=p[k+1]-p[j+1],z=p[k+2]-p[j+2];
+    const X=p[l]-p[j],Y=p[l+1]-p[j+1],Z=p[l+2]-p[j+2];
+    const nx=y*Z-z*Y,ny=z*X-x*Z,nz=x*Y-y*X,len=Math.hypot(nx,ny);
+    if(len<.01||Math.abs(nz)>.15*len)continue;
+    const run={id,dx:-ny/len,dy:nx/len,vertices:[j,k,l]};
+    runs.push(run);
+    join(join(join(run,j),k),l);
+  }
+  for(const run of runs){
+    if(run.parent)continue;
+    const {dx,dy,id,vertices}=run;
+    let left=Infinity,right=-Infinity,bottom=Infinity;
+    for(const i of vertices){
+      const u=dx*p[i]+dy*p[i+1];
+      left=Math.min(left,u);right=Math.max(right,u);bottom=Math.min(bottom,p[i+2]);
+    }
+    if(right-left<2.6)continue;
+    // Start the first row below the lower eave, away from gable slopes.
+    let l=bottom,r=bottom;
+    for(const i of vertices){
+      const u=dx*p[i]+dy*p[i+1];
+      if(u-left<.15)l=Math.max(l,p[i+2]);
+      if(right-u<.15)r=Math.max(r,p[i+2]);
+    }
+    const top=Math.min(l,r);
+    const scale=grid(right-left,top-bottom,styles[id][3]);
+    if(!scale)continue;
+    for(const i of vertices)put(result.pixels,styles.length+i/3,
+      (dx*p[i]+dy*p[i+1]-left)*scale[0],(top-p[i+2])*scale[1]);
+  }
+  return result;
+}
+
+// Replacement GLBs are unindexed in face/member order. Reconstruct the
+// same wall grid independently of UV seams and the user's paint selection.
+export function customWallGrid(house,style){
+  const positions=new Float32Array(house.mesh.length*9),indices=[];
+  let vertex=0;
+  for(const face of house.faces)for(const index of face.members){
+    const triangle=house.mesh[index];
+    for(const point of triangle.points){
+      if(triangle.roofColor===null)indices.push(vertex);
+      positions.set(point,vertex*3);vertex++;
+    }
+  }
+  const matrix=[1,0,0,0,0,1,0,0,0,0,1,0,...house.origin,1];
+  return wallGrid([style],positions,new Uint8Array(vertex),indices,matrix);
+}
+
+export function facadeUniform(C,data){
+  return new C.TextureUniform({typedArray:data?.pixels??new Uint8Array([233,231,226,0]),
+    width:data?.width??1,height:data?.height??1,repeat:false,
+    minificationFilter:C.TextureMinificationFilter.NEAREST,magnificationFilter:C.TextureMagnificationFilter.NEAREST});
+}
+
+export const FACADE_VERTEX=`
+void vertexMain(VertexInput vsInput,inout czm_modelVertexOutput vsOutput) {
+  int start=1;
+  #ifdef HAS_SELECTED_FEATURE_ID
+  start=model_featuresLength;
+  #endif
+  ivec2 size=textureSize(u_facadeMap,0);
+  int index=start+gl_VertexID;
+  v_windowCell=vec2(0.0,-128.0);
+  if(index<size.x*size.y) {
+    vec4 data=texelFetch(u_facadeMap,ivec2(index%size.x,index/size.x),0);
+    vec2 cell=round(data.rb*255.0)+round(data.ga*255.0)/256.0;
+    v_windowCell=cell-vec2(0.0,128.0);
+  }
+}`;
+
+export const FACADE_FRAGMENT=`
+float windowBox(vec2 p,vec2 radius,vec2 aa){
+  vec2 edge=1.0-smoothstep(radius-aa,radius+aa,abs(p));
+  return edge.x*edge.y;
+}
+vec3 facadeColor(int id,float distanceToEye){
+  int width=textureSize(u_facadeMap,0).x;
+  vec4 style=texelFetch(u_facadeMap,ivec2(id%width,id/width),0);
+  vec3 wall=min(style.rgb*u_houseWalls*255.0/vec3(233.0,231.0,226.0),vec3(1.0));
+  // Differentiate the continuous coordinates, before repeating the pattern.
+  // Suppress subpixel details on oblique and distant walls during flight.
+  vec2 aa=max(fwidth(v_windowCell)*0.55,vec2(0.0004));
+  float fade=(1.0-smoothstep(280.0,650.0,distanceToEye))*(1.0-smoothstep(0.10,0.30,max(aa.x,aa.y)));
+  if(fade<=0.0||v_windowCell.y<0.0)return wall;
+  vec2 cell=floor(v_windowCell),p=fract(v_windowCell)-vec2(0.5,0.46);
+  vec2 halfSize=vec2(1.2*(0.196+0.052*fract(style.a*7.0)),0.226+0.045*fract(style.a*13.0));
+  float recess=windowBox(p,halfSize+0.025,aa);
+  float frame=windowBox(p-vec2(0.006,0.011),halfSize,aa);
+  float pane=windowBox(p-vec2(0.006,0.011),halfSize-0.029,aa);
+  float mullion=windowBox(p,vec2(0.010,halfSize.y),aa);
+  float detail=1.0-smoothstep(0.01,0.065,max(aa.x,aa.y));
+  float variation=fract(dot(cell,vec2(0.38197,0.61803))+style.a*11.0);
+  vec3 glass=mix(vec3(0.22,0.27,0.29),vec3(0.42,0.49,0.54),variation);
+  glass*=1.0-0.22*p.y;
+  vec3 color=mix(wall,wall*0.53,recess);
+  color=mix(color,mix(wall,vec3(0.92),0.62),frame);
+  color=mix(color,glass,pane*(1.0-detail*mullion));
+  float sill=windowBox(p-vec2(0.0,halfSize.y+0.025),vec2(halfSize.x+0.046,0.016),aa);
+  return mix(wall,mix(color,wall*1.09,sill*detail),fade);
+}`;

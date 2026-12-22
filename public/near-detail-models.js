@@ -1,5 +1,6 @@
 import {identity,multiply,transform,geographic,DETAIL} from './near-detail-policy.js';
 import {resolveHouseMembers,sourceMembers} from './house-source.js';
+import {facadePixels,facadeStyle,wallGrid} from './building-appearance.js';
 
 const decoder=new TextDecoder();
 const json=(buffer,start,length)=>JSON.parse(decoder.decode(new Uint8Array(buffer,start,length)).replace(/\0/g,'').trim());
@@ -82,7 +83,7 @@ function nodeMatrix(node) {
 }
 
 // Decode the source bytes in the worker. No GPU readback or ModelReader bridge.
-export async function buildingSamples(buffer,frame,draco,upAxis='Y',extract,onTriangle) {
+export async function buildingSamples(buffer,frame,draco,upAxis='Y',extract,onTriangle,facades) {
   const results=[],geometry=[];
   const parts=tileParts(buffer);
   const members=extract?sourceMembers(resolveBuildingSource(buffer,{tile:{},...extract})):[];
@@ -96,6 +97,9 @@ export async function buildingSamples(buffer,frame,draco,upAxis='Y',extract,onTr
     const jl=v.getUint32(start+12,true),gltf=json(buffer,start+20,jl),bin=start+28+jl;
     if(gltf.buffers?.some(b=>b.uri)||gltf.images?.length)throw Error('External house assets are unsupported');
     const features=Array.from({length:n},()=>[]),rtc=part.table.RTC_CENTER||[0,0,0],translation=identity();translation.splice(12,3,...rtc);
+    const props=part.properties;
+    const styles=facades&&features.map((_,i)=>facadeStyle(props.UUID?.[i]||props['gml:id']?.[i],props.EGID?.[i]||`${facades.url}:${partIndex}:${i}`));
+    let layout,wallPrimitives=0;
     const axis=upAxis==='Z'?identity():[1,0,0,0,0,0,1,0,0,-1,0,0,0,0,0,1];
     const base=multiply(multiply(frame,translation),axis);
     function accessor(index) {
@@ -107,7 +111,16 @@ export async function buildingSamples(buffer,frame,draco,upAxis='Y',extract,onTr
     }
     async function primitive(p,matrix) {
       const color=gltf.materials?.[p.material]?.pbrMetallicRoughness?.baseColorFactor;
-      if(!extract&&!onTriangle&&(!color||color[0]<=color[1]*1.5))return; // Same source roof classification as SwissExplorer.
+      const roof=color&&color[0]>color[1]*1.5;
+      if(!extract&&!onTriangle){
+        if(roof&&facades?.cached)return;
+        if(!roof){
+          if(!facades)return;
+          // gl_VertexID restarts per primitive. Ambiguous or oversized
+          // parts still get the building palette without a window lookup.
+          if(++wallPrimitives>1||gltf.accessors[p.attributes.POSITION].count>524288){layout=undefined;return;}
+        }
+      }
       let positions,ids,indices;
       const ext=p.extensions?.KHR_draco_mesh_compression;
       if(ext) {
@@ -124,6 +137,10 @@ export async function buildingSamples(buffer,frame,draco,upAxis='Y',extract,onTr
           const face=new D.DracoInt32Array();try{for(let i=0;i<mesh.num_faces();i++){d.GetFaceFromMesh(mesh,i,face);indices.push(face.GetValue(0),face.GetValue(1),face.GetValue(2));}}finally{D.destroy(face);}
         } finally {D.destroy(db);D.destroy(mesh);D.destroy(d);}
       } else {positions=accessor(p.attributes.POSITION);ids=accessor(p.attributes._BATCHID);indices=p.indices===undefined?Array.from({length:positions.length/3},(_,i)=>i):accessor(p.indices);}
+      if(facades&&!roof){
+        layout=wallGrid(styles,positions,ids,indices,matrix);
+        return;
+      }
       if(onTriangle){
         const points=[];
         const vertex=i=>points[i]??=transform(matrix,positions.slice(i*3,i*3+3));
@@ -137,8 +154,15 @@ export async function buildingSamples(buffer,frame,draco,upAxis='Y',extract,onTr
         const [a,b,c]=vertices.map(j=>transform(matrix,positions.slice(j*3,j*3+3))),u=b.map((x,j)=>x-a[j]),w=c.map((x,j)=>x-a[j]);
         if(extract){
           // Source red/yellow materials classify roofs/walls; they are not facade colors.
-          const fallback=color&&color[0]>color[1]*1.5?[130/255,116/255,104/255]:[166/255,161/255,148/255];
-          if(selectedIds.has(id))geometry.push({points:[a,b,c],color:fallback});continue;
+          const fallback=roof?[130/255,116/255,104/255]:[166/255,161/255,148/255];
+          if(selectedIds.has(id)){
+            const triangle={points:[a,b,c],color:fallback};
+            // Keep the signature color untouched. The sampled RGB belongs
+            // only to the scenery renderer, with null identifying walls.
+            if(extract.roofs)triangle.roofColor=roof?extract.roofs[partIndex+':'+id]:null;
+            geometry.push(triangle);
+          }
+          continue;
         }
         const area=Math.hypot(u[1]*w[2]-u[2]*w[1],u[2]*w[0]-u[0]*w[2],u[0]*w[1]-u[1]*w[0]);if(area<.1)continue;
         const list=features[id];list.push({point:geographic(a.map((x,j)=>(x+b[j]+c[j])/3)),weight:area});list.sort((x,y)=>y.weight-x.weight);if(list.length>9)list.length=9;
@@ -146,6 +170,7 @@ export async function buildingSamples(buffer,frame,draco,upAxis='Y',extract,onTr
     }
     async function visit(index,parent) {const node=gltf.nodes[index],m=multiply(parent,nodeMatrix(node));if(node.mesh!==undefined)for(const p of gltf.meshes[node.mesh].primitives)await primitive(p,m);for(const child of node.children||[])await visit(child,m);}
     for(const index of gltf.scenes[gltf.scene||0].nodes)await visit(index,base);
+    if(facades)facades.parts.push(layout??facadePixels(styles,0));
     results.push(features);
   }
   return extract?geometry:results;

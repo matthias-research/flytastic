@@ -4,20 +4,47 @@
 export function createDetailShaderWarmup(C,viewer) {
   const gl=viewer.canvas.getContext('webgl2'),extension=gl?.getExtension('KHR_parallel_shader_compile');
   if(C.VERSION!=='1.146.0'||!gl)throw Error('Near detail needs WebGL 2 and the parallel shader adapter for Cesium 1.146.0');
+  // Cesium shares a single CustomShader across the whole tileset. Bind the
+  // part's lookup on its own commands before generating pick/depth variants.
+  // The worker may finish after shader warmup, so resolve the texture lazily.
+  function facadeBinding(entry,part){
+    if(part===undefined||entry.tile.kind!=='houses')return;
+    let texture;
+    function getTexture(){
+      return texture??viewer.scene.context.defaultTexture;
+    }
+    return {
+      bind(commands,start){
+        const data=entry.facades?.[part];
+        if(!texture&&data){
+          texture=new C.Texture({context:viewer.scene.context,flipY:false,
+            source:{width:data.width,height:data.height,arrayBufferView:data.pixels},
+            sampler:new C.Sampler({minificationFilter:C.TextureMinificationFilter.NEAREST,magnificationFilter:C.TextureMagnificationFilter.NEAREST})});
+          entry.facades[part]=undefined;
+        }
+        for(let i=start;i<commands.length;i++){
+          const uniforms=commands[i].uniformMap;
+          if(uniforms)uniforms.u_facadeMap=getTexture;
+        }
+      },
+      destroy(){texture?.destroy();}
+    };
+  }
   if(!extension) {
     // Some mobile GPUs lack KHR_parallel_shader_compile. Let Cesium compile
     // normally, retaining admission limits, readiness callbacks and clipping.
     const pending=new Set();let compiled=0;
     return {
-      attach(model,entry) {
-        const original=model.update;pending.add(model);entry.gpuPending.add(model);
+      attach(model,entry,part) {
+        const original=model.update,facade=facadeBinding(entry,part);pending.add(model);entry.gpuPending.add(model);
         model.update=function(frameState) {
           const start=frameState.commandList.length;original.call(this,frameState);
           if(frameState.commandList.length===start)return;
+          facade?.bind(frameState.commandList,start);
           if(pending.delete(model)){compiled++;entry.gpuPending.delete(model);if(!entry.gpuPending.size)entry.onGpuReady?.();}
           if(entry.canDraw?.()===false)frameState.commandList.length=start;
         };
-        return ()=>{model.update=original;pending.delete(model);entry.gpuPending.delete(model);};
+        return ()=>{model.update=original;facade?.destroy();pending.delete(model);entry.gpuPending.delete(model);};
       },
       frame(){},
       get status(){return {mode:'native',pending:pending.size,compiled};},
@@ -46,19 +73,20 @@ export function createDetailShaderWarmup(C,viewer) {
     visit(command);return [...found];
   }
   return {
-    attach(model,entry) {
-      const original=model.update;entry.gpuPending.add(model);
+    attach(model,entry,part) {
+      const original=model.update,facade=facadeBinding(entry,part);entry.gpuPending.add(model);
       model.update=function(frameState) {
         const start=frameState.commandList.length;
         original.call(this,frameState);
         const commands=frameState.commandList.splice(start);
         if(!commands.length)return;
+        facade?.bind(commands,0);
         let ready=true;
         for(const command of commands)for(const shader of variants(command))if(!request(shader))ready=false;
         if(ready){const wasPending=entry.gpuPending.delete(model);if(wasPending&&!entry.gpuPending.size)entry.onGpuReady?.();if(entry.canDraw?.()!==false)frameState.commandList.push(...commands);}
         else entry.gpuPending.add(model);
       };
-      return ()=>{model.update=original;entry.gpuPending.delete(model);};
+      return ()=>{model.update=original;facade?.destroy();entry.gpuPending.delete(model);};
     },
     frame() {
       let started=false,initialized=false;

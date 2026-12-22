@@ -59,7 +59,12 @@ try{
     const response=await fetch('/api/house-textures/'+id+'/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source:extracted.source,colors,baseRevision:0})});
     if(!response.ok)throw Error(JSON.stringify(await response.json()));return {id,faces:house.faces.length};
   });
-  await page.reload();await page.waitForFunction(()=>window.flytastic?.nearDetail?.mode==='view'&&window.flytastic.nearDetail.customHouses>0,null,{timeout:90000});
+  await page.reload();
+  await page.waitForFunction(()=>{
+    const detail=window.flytastic?.nearDetail;
+    return detail?.error||(detail?.mode==='view'&&detail.visible&&detail.houses>0&&detail.trees>0&&detail.customHouses>0);
+  },null,{timeout:90000});
+  assert.equal(await page.evaluate(()=>window.flytastic.nearDetail.error),'','Scenery loads after reload');
   assert.equal(await page.locator('#flight-radius').inputValue(),'1600','Flight radius survives reload');
   console.log('Saved face colors attach to streamed building:',JSON.stringify(saved));
   await page.goto(base+'/?model=swisstopo&detail=1&detailSurface=1&flattened=0'+cameraHash(pose));

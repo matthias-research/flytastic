@@ -61,6 +61,15 @@ test('extraction includes the roof and walls of one UUID and excludes a neighbor
   assert.deepEqual(roof,wall);assert.equal(roof.members.length,2);
   const noDraco=()=>{throw Error('No Draco in fixture');},a=await buildingSamples(buffer,identity(),noDraco,'Z',{part:0,feature:0}),b=await buildingSamples(buffer,identity(),noDraco,'Z',{part:1,feature:0});
   assert.deepEqual(a,b);assert.equal(a.length,2);assert.notDeepEqual(a[0].color,a[1].color,'Both roof and wall materials included');
+  const facades={url:source.tile.url,cached:false,parts:[]},cached={...facades,cached:true,parts:[]};
+  const samples=await buildingSamples(buffer,identity(),noDraco,'Z',undefined,undefined,facades);
+  assert.deepEqual(samples,await buildingSamples(buffer,identity(),noDraco,'Z'),'Roof sampling is unchanged');
+  assert.deepEqual(facades.parts[0].pixels.slice(0,4),facades.parts[1].pixels.slice(0,4),'Split features share a facade style');
+  await buildingSamples(buffer,identity(),noDraco,'Z',undefined,undefined,cached);
+  assert.deepEqual(cached.parts,facades.parts,'Cached roofs still get the same wall layout');
+  const scenery=await buildingSamples(buffer,identity(),noDraco,'Z',{part:1,feature:0,roofs:{'0:0':[12,34,56],'1:0':[130,116,104]}});
+  assert.deepEqual(scenery.map(t=>t.roofColor),[[12,34,56],null]);
+  assert.deepEqual(scenery.map(t=>t.color),a.map(t=>t.color),'Source signature colors remain unchanged');
 });
 test('runtime cleanup terminates the worker; high flight never starts detail work',()=>{
   const messages=[];let starts=0,terminated=0;
