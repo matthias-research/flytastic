@@ -18,6 +18,11 @@ try{
     const source=await readFile('public/renderers/cesium.js','utf8');
     await route.fulfill({contentType:'text/javascript',body:source.replace('      viewer.scene.screenSpaceCameraController.enableInputs=false;','      window.streamingTest={viewer,pick:(x,y)=>viewShown?viewDetail?.pickHouse(x,y):detail?.pickHouse(x,y)};\n      viewer.scene.screenSpaceCameraController.enableInputs=false;')});
   });
+  const reads=[];
+  page.on('request',request=>{
+    const {pathname}=new URL(request.url());
+    if(request.method()==='GET'&&pathname.startsWith('/api/house-appearance'))reads.push(pathname);
+  });
   page.on('pageerror',e=>{errors.push(e.message);console.log('PAGE ERROR',e.message);});
   page.on('console',m=>{if(m.type()==='error'){consoleErrors.push(m.text().slice(0,500));console.log('CONSOLE',m.text().slice(0,500));}});
   const [east,north]=wgsToSwiss(8.541347,47.373),pose={eye:[east/1000,.62,-north/1000],yaw:155*Math.PI/180,pitch:-.24,roll:0,speed:180,destination:'interlaken'};
@@ -45,6 +50,7 @@ try{
   await page.keyboard.press('Escape');
   await page.click('#view-menu');await page.locator('#near-detail').uncheck();await page.waitForFunction(()=>window.flytastic.nearDetail.enabled===false);await page.locator('#near-detail').check();await page.click('#view-menu');
   await page.waitForFunction(()=>window.flytastic.nearDetail.mode==='view'&&window.flytastic.nearDetail.visible&&window.flytastic.nearDetail.houses>0,null,{timeout:60000});
+  assert.deepEqual(reads.splice(0),['/api/house-appearance/batch'],'Flight, view and detail toggles share one batch');
   const saved=await page.evaluate(async()=>{
     let source;
     for(let attempt=0;attempt<20&&!source;attempt++){
@@ -52,8 +58,9 @@ try{
       if(!source)await new Promise(resolve=>setTimeout(resolve,300));
     }
     if(!source)throw Error('No streamed building could be picked');
-    const {appearanceKey}=await import('/house-appearance.js');
-    const id=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(appearanceKey(source))))].map(v=>v.toString(16).padStart(2,'0')).join('');
+    const {appearanceId}=await import('/house-appearance.js');
+    delete source.style;delete source.roofs;
+    const id=await appearanceId(source);
     const appearance={wallColor:'#bb4488'};
     const response=await fetch('/api/house-appearance/'+id+'/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source,appearance,baseRevision:0})});
     if(!response.ok)throw Error(JSON.stringify(await response.json()));return {id,appearance};
@@ -65,7 +72,30 @@ try{
   },null,{timeout:90000});
   assert.equal(await page.evaluate(()=>window.flytastic.nearDetail.error),'','Scenery loads after reload');
   assert.equal(await page.locator('#flight-radius').inputValue(),'1600','Flight radius survives reload');
-  console.log('Saved appearance settings attach to streamed building:',JSON.stringify(saved));
+  assert.deepEqual(reads,['/api/house-appearance/batch'],'Rendering edits never fetches individual house records');
+  console.log('Saved settings arrived with the original building tile:',JSON.stringify(saved));
+  const picks=await page.evaluate(async savedId=>{
+    const {appearanceId}=await import('/house-appearance.js'),houses=new Map();
+    for(let y=420;y<820&&houses.size<2;y+=45)for(let x=420;x<1080&&houses.size<2;x+=45){
+      const picked=window.streamingTest.pick(x,y);if(!picked)continue;
+      const id=await appearanceId(picked);
+      if(id!==savedId)houses.set(id,{x,y,id});
+    }
+    return [...houses.values()];
+  },saved.id);
+  assert.equal(picks.length,2,'Two different unedited buildings are visible');
+  const [from,to]=picks;
+  await page.mouse.click(from.x,from.y);await page.click('#copy-house');
+  await page.getByText('Einstellungen kopiert.',{exact:true}).waitFor();
+  await page.mouse.click(to.x,to.y);await page.click('#paste-house');
+  await page.getByText('Eingefügt und gespeichert.',{exact:true}).waitFor();
+  const pasted=await (await fetch(base+'/api/house-appearance/'+to.id)).json();
+  assert.match(pasted.appearance.roofColor,/^#[a-f0-9]{6}$/);
+  assert.match(pasted.appearance.wallColor,/^#[a-f0-9]{6}$/);
+  assert.ok(pasted.appearance.windowWidthRatio>0&&pasted.appearance.windowHeightRatio>0&&pasted.appearance.windowSpacing>0);
+  await page.waitForFunction(()=>window.flytastic.nearDetail.customHouses>=2,null,{timeout:60000});
+  assert.equal(await page.evaluate(()=>window.flytastic.nearDetail.error),'');
+  console.log('Pasted generated settings appeared in the viewer without a reload.');
   await page.goto(base+'/?model=swisstopo&detail=1&detailSurface=1&flattened=0'+cameraHash(pose));
   await page.waitForFunction(()=>window.flytastic?.nearDetail?.visible&&window.flytastic.nearDetail.houses>0,null,{timeout:90000});
   assert.equal(await page.evaluate(()=>window.flytastic.effectiveFlattened),true,'View mode bypasses the local complete-cell terrain gate');

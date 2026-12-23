@@ -1,8 +1,8 @@
 import {createHmac,randomBytes,timingSafeEqual,createHash} from 'node:crypto';
 
-export const ownerCookie='__Host-flytastic_owner',guestCookie='__Host-flytastic_guest';
+export const guestCookie='__Host-flytastic_guest';
 const signature=(value,secret)=>createHmac('sha256',secret).update(value).digest('base64url');
-export function equalSecret(a,b) {
+function equalSecret(a,b) {
   if(typeof a!=='string'||typeof b!=='string')return false;
   return timingSafeEqual(createHash('sha256').update(a).digest(),createHash('sha256').update(b).digest());
 }

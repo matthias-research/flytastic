@@ -3,18 +3,17 @@ import {createHash} from 'node:crypto';
 import {createHouseStoreCore} from '../lib/house-store-core.mjs';
 import {createCloudStorage} from './storage.mjs';
 import {callHouseStore} from './http-adapter.mjs';
-import {equalSecret,issueToken,readToken,cookie,ownerCookie,guestCookie} from './identity.mjs';
+import {issueToken,readToken,cookie,guestCookie} from './identity.mjs';
 import {ORIGINAL_MODEL,SWISSTOPO_MODEL} from '../public/models.js';
 import catalog from '../.cloudflare/catalog.json';
 
 const json=(data,status=200,headers={})=>Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});
-const owner={name:'Hosting owner',role:'owner'};
 
 export class TextureStore extends DurableObject {
   constructor(ctx,env) {
     super(ctx,env);this.ctx=ctx;this.env=env;
     this.handler=createHouseStoreCore('/textures',{
-      storage:createCloudStorage(ctx.storage),ownerKey:env.OWNER_KEY,
+      storage:createCloudStorage(ctx.storage),
       publicOrigin:env.PUBLIC_ORIGIN,
     });
   }
@@ -34,38 +33,20 @@ export class TextureStore extends DurableObject {
   async fetch(request) {
     const url=new URL(request.url),route=url.pathname.slice('/api/house-appearance'.length);
     const secret=this.env.SESSION_SECRET;
-    if(!secret||!this.env.OWNER_KEY)return json({error:'House editor is not configured.'},503);
-    const ownerSession=readToken(request,ownerCookie,'owner',secret),user=ownerSession?owner:null;
-    let guest=readToken(request,guestCookie,'guest',secret);
+    if(!secret)return json({error:'House editor is not configured.'},503);
+    const guest=readToken(request,guestCookie,'guest',secret);
     if(!['GET','HEAD'].includes(request.method)) {
       if(request.headers.get('origin')&&request.headers.get('origin')!==url.origin)return json({error:'Cross-origin writes are not allowed.'},403);
       if(!request.headers.get('content-type')?.startsWith('application/json'))return json({error:'Use application/json.'},415);
       const ip=createHash('sha256').update(request.headers.get('x-flytastic-ip')||'unknown').digest('hex');
-      if(route==='/owner/login') {
-        if(!await this.rate('login:'+ip,10,900))return json({error:'Too many sign-in attempts. Try again in 15 minutes.'},429);
-        if(Number(request.headers.get('content-length')||0)>2048)return json({error:'Sign-in request too large.'},413);
-        const raw=await limitedText(request,2048);if(raw instanceof Response)return raw;
-        let data;try{data=JSON.parse(raw);}catch{return json({error:'Invalid JSON.'},400);}
-        if(!equalSecret(data.key,this.env.OWNER_KEY))return json({error:'Incorrect owner key.'},401);
-        return json({user:owner},200,{'Set-Cookie':cookie(ownerCookie,issueToken('owner',secret))});
-      }
-      if(route==='/logout')return json({},200,{'Set-Cookie':cookie(ownerCookie,'',0)});
-      if(!guest&&!user)return json({error:'Reload the editor to renew your contribution session.'},401);
-      if(!await this.rate('write:'+ip,60,3600)||!await this.rate('write:'+(guest?.id||ownerSession.id),60,3600))return json({error:'Contribution limit reached. Please try again later.'},429);
+      if(!guest)return json({error:'Reload the editor to renew your contribution session.'},401);
+      if(!await this.rate('write:'+ip,60,3600)||!await this.rate('write:'+guest.id,60,3600))return json({error:'Contribution limit reached. Please try again later.'},429);
       if(Number(request.headers.get('content-length')||0)>64*1024)return json({error:'Save exceeds 64 KiB.'},413);
     }
-    const response=await callHouseStore(this.handler,request,user);
+    const response=await callHouseStore(this.handler,request);
     if(route==='/session'&&request.method==='GET'&&!guest)response.headers.append('Set-Cookie',cookie(guestCookie,issueToken('guest',secret,2592000),2592000));
     return response;
   }
-}
-
-async function limitedText(request,limit) {
-  const reader=request.body?.getReader();if(!reader)return '';
-  const chunks=[];let length=0;
-  try {while(true){const {value,done}=await reader.read();if(done)break;length+=value.length;if(length>limit){await reader.cancel();return json({error:'Request too large.'},413);}chunks.push(value);}}
-  finally{reader.releaseLock();}
-  return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
 export default {

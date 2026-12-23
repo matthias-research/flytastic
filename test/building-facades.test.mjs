@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {facadeStyle,wallGrid,customWallGrid} from '../public/building-appearance.js';
+import {facadeStyle,wallGrid,customWallGrid,FEATURE_TEXELS} from '../public/building-appearance.js';
 import {prepareHouse,houseGlb} from '../public/house-model.js';
 import {createDetailShaderWarmup} from '../public/near-detail-shaders.js';
 import {buildingSamples} from '../public/near-detail-models.js';
@@ -14,7 +14,7 @@ function grid(points){
   return wallGrid([style],points.flat(),points.map(()=>0),points.map((_,i)=>i),frame);
 }
 function cell(map,index){
-  const [r,g,b,a]=map.pixels.slice(4*(index+1),4*(index+2));
+  const [r,g,b,a]=map.pixels.slice(4*(index+FEATURE_TEXELS),4*(index+FEATURE_TEXELS+1));
   return [r+g/256,b+a/256-128];
 }
 
@@ -75,7 +75,7 @@ test('church walls share the lowest eave, excluding gables and raised tower sect
   const map=wallGrid([style],points.flat(),points.map(()=>0),points.map((_,i)=>i),frame,{churches:['church']});
   assert.equal(cell(map,0)[1],1);
   assert.equal(cell(map,2)[1],0);
-  assert.ok(map.pixels.slice(4*7,4*13).every(x=>x===0),'Raised sections start no new row');
+  assert.ok(map.pixels.slice(4*(FEATURE_TEXELS+6),4*(FEATURE_TEXELS+12)).every(x=>x===0),'Raised sections start no new row');
   assert.equal(cell(map,12)[1],1);
   assert.equal(cell(map,14)[1],-2,'The tall wall uses the same eave as its lower neighbor');
   assert.ok(cell(map,20)[1]<0,'The gable peak stays above the row');
@@ -126,7 +126,7 @@ test('custom scenery stores sampled roofs and wall flags without images, UVs or 
   assert.deepEqual(Array.from(roofs.slice(0,4)),[0,0,0,0]);
   assert.deepEqual(Array.from(roofs.slice(24,28),v=>Math.round(v*255)),[183,95,61,255]);
   const custom=customWallGrid(model,style);
-  assert.deepEqual(custom.pixels.slice(0,28),grid(wall).pixels);
+  assert.deepEqual(custom.pixels.slice(0,4*(6+FEATURE_TEXELS)),grid(wall).pixels);
   assert.deepEqual(cell(custom,6),[0,-128]);
 
 });
@@ -149,6 +149,12 @@ test('each resident part gets its own window data even when the geometry arrives
   assert.equal(frame.commandList[1].uniformMap.u_facadeMap().bytes,a.pixels);
   assert.equal(frame.commandList[2].uniformMap.u_facadeMap().bytes,b.pixels);
   assert.deepEqual(unrelated.uniformMap,{});
+  const changed=grid(wall);
+  entry.facades=[changed];
+  models.forEach(m=>m.update(frame));
+  assert.equal(frame.commandList[1].uniformMap.u_facadeMap().bytes,changed.pixels);
+  assert.equal(frame.commandList[2].uniformMap.u_facadeMap().bytes,b.pixels);
+  assert.equal(releases,1);
   detach.forEach(f=>f());warmup.dispose();
-  assert.equal(uploads,2);assert.equal(releases,2);
+  assert.equal(uploads,3);assert.equal(releases,3);
 });

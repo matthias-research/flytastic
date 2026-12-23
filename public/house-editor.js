@@ -1,12 +1,12 @@
 import {prepareHouse,loadHouseModel} from './house-model.js';
 import {extractBuilding,demoTriangles} from './house-building.js';
-import {facadeStyle,customWallGrid,facadeUniform,CHURCH_WINDOW_HEIGHT} from './building-appearance.js';
-import {appearanceKey,appearanceUniforms} from './house-appearance.js';
+import {facadeStyle,customWallGrid,facadeUniform} from './building-appearance.js';
+import {appearanceId,resolvedAppearance,appearanceUniforms} from './house-appearance.js';
 import {createSceneryShader} from './near-detail.js';
 import {configureAmbientOcclusion} from './ambient-occlusion.js';
 
 const $=id=>document.getElementById(id),C=window.Cesium,api='/api/house-appearance';
-let source,id,house,record,user,model,shader,sphere,initialView,style,baseline=0,busy=true,appearance={},saved={},error='',disposed=false;
+let source,id,house,record,model,shader,sphere,initialView,style,busy=true,appearance={},saved={},error='',disposed=false;
 const abort=new AbortController();
 let returnUrl='/?model=swisstopo&detail=1',leaving=false;
 const ordered=value=>JSON.stringify(Object.entries(value).sort(([a],[b])=>a.localeCompare(b)));
@@ -18,34 +18,23 @@ async function request(route='',data){
 }
 const guard=fn=>async(...args)=>{if(busy)return;busy=true;controls();try{await fn(...args);}catch(e){message(e.message,true);}finally{busy=false;controls();}};
 function controls(){
-  const readonly=record?.slot==='rendered';
-  $('parameters').disabled=busy||leaving||!house||readonly;
+  $('parameters').disabled=busy||leaving||!house;
   $('save').disabled=busy||leaving||!house;
   $('back-to-flytastic').disabled=busy||leaving;
-  $('owner-access').hidden=Boolean(user);$('owner-review').hidden=!user;
-  for(const key of ['publish','discard'])$(key).disabled=busy||!record||!record.pendingReview||readonly;
-  $('publish').disabled||=dirty();
-  $('inspect-approved').disabled=busy||!record?.finalized;$('inspect-draft').disabled=busy||!record;
-  $('reload').disabled=busy||!id;$('reviews-load').disabled=busy;
-  $('revision').textContent=record?`${readonly?'Freigegeben':'Entwurf'} ${record.revision} · ${record.pendingReview?'wartet auf Prüfung':'freigegeben'}`:'Noch nicht gespeichert';
   const noWindows=appearance.windows===false;
   for(const key of ['window-spacing','window-width','window-height','shutters'])$(key).disabled=noWindows;
   $('shutter-color').disabled=noWindows||appearance.shutters!==true;
 }
 function sync(){
-  const hex=rgb=>'#'+Array.from(rgb,v=>Math.round(v).toString(16).padStart(2,'0')).join('');
-  const roof=house?.mesh.find(t=>t.roofColor)?.roofColor;
-  const defaults=style||facadeStyle(source?.buildingId,source?`${source.tile.url}:${source.part}:${source.feature}`:'');
-  $('roof-color').value=appearance.roofColor||(roof?hex(roof):'#827468');$('wall-color').value=appearance.wallColor||hex(defaults.slice(0,3));
-  const generatedRatio=Math.min(1.2*(0.196+0.052*((defaults[3]/255*7)%1))*(appearance.windowWidth??1),0.40)*2;
-  const widthPercent=Math.round((appearance.windowWidthRatio??generatedRatio)*100);
+  const values=resolvedAppearance(source,house.mesh,style,appearance);
+  $('roof-color').value=values.roofColor;$('wall-color').value=values.wallColor;
+  const widthPercent=Math.round(values.windowWidthRatio*100);
   $('window-width').value=widthPercent;$('window-width-value').textContent=`${appearance.windowWidthRatio===undefined&&appearance.windowWidth===undefined?'Automatisch · ':''}${widthPercent} % des Abstands`;
-  $('window-spacing').value=appearance.windowSpacing===0?20:appearance.windowSpacing??(2.45+(defaults[3]%5)*0.14);
+  $('window-spacing').value=appearance.windowSpacing===0?20:values.windowSpacing;
   $('window-spacing-value').textContent=appearance.windowSpacing===undefined?'Automatisch':appearance.windowSpacing===0?'Ein Fenster pro Wand':`${appearance.windowSpacing.toLocaleString('de-CH')} m`;
   $('window-spacing').setAttribute('aria-valuetext',$('window-spacing-value').textContent);
   const church=house?.mesh.some(t=>t.churchType==='church');
-  const defaultHeight=church?CHURCH_WINDOW_HEIGHT:(0.226+0.045*((defaults[3]/255*13)%1))*2;
-  const heightPercent=Math.round((appearance.windowHeightRatio??defaultHeight)*100);
+  const heightPercent=Math.round(values.windowHeightRatio*100);
   $('window-height').value=heightPercent;$('window-height-value').textContent=`${appearance.windowHeightRatio===undefined?'Automatisch · ':''}${heightPercent} % der ${church?'Wandhöhe':'Stockwerkshöhe'}`;
   $('windows').checked=appearance.windows!==false;$('shutters').checked=appearance.shutters===true;$('shutter-color').value=appearance.shutterColor||'#48654d';
   if(shader)for(const [key,value] of Object.entries(appearanceUniforms(C,appearance)))shader.setUniform(key,value.value);
@@ -57,7 +46,7 @@ function updateGrid(){
   shader?.setUniform('u_facadeMap',facadeUniform(C,house.facade));
 }
 function change(key,value){
-  if(busy||!house||record?.slot==='rendered')return;
+  if(busy||!house)return;
   if(key==='windowWidthRatio')delete appearance.windowWidth;
   if(value===undefined)delete appearance[key];else appearance[key]=value;
   if(key==='windowSpacing')updateGrid();sync();message('Vorschau · Noch nicht gespeichert.');
@@ -84,7 +73,7 @@ $('window-spacing').oninput=e=>change('windowSpacing',Number(e.target.value)===2
 $('window-height').oninput=e=>change('windowHeightRatio',Number(e.target.value)/100);
 $('windows').onchange=e=>change('windows',e.target.checked);
 $('shutters').onchange=e=>change('shutters',e.target.checked);
-$('reset-all').onclick=()=>{if(busy||record?.slot==='rendered')return;appearance={};updateGrid();sync();message('Automatische Darstellung · Noch nicht gespeichert.');};
+$('reset-all').onclick=()=>{if(busy)return;appearance={};updateGrid();sync();message('Automatische Darstellung · Noch nicht gespeichert.');};
 
 C.Ion.defaultAccessToken='';
 const viewer=new C.Viewer('building-view',{baseLayer:false,baseLayerPicker:false,geocoder:false,homeButton:false,sceneModePicker:false,navigationHelpButton:false,animation:false,timeline:false,fullscreenButton:false,infoBox:false,selectionIndicator:false,skyBox:false,skyAtmosphere:false});
@@ -119,19 +108,15 @@ async function preview(){
   if(disposed){viewer.scene.primitives.remove(next);nextShader.destroy();return;}
   if(model)viewer.scene.primitives.remove(model);if(shader&&!shader.isDestroyed())shader.destroy();model=next;shader=nextShader;
 }
-async function loadRecord(slot='draft'){
-  record=await request(`/${id}?slot=${slot}`);baseline=record?.latest||(await request(`/${id}?baseline=1`))?.latest||0;
-  appearance={...record?.appearance};saved={...appearance};await preview();sync();
-}
 function returnToViewer(){
   leaving=true;
   controls();
   location.replace(returnUrl);
 }
 $('save').onclick=guard(async()=>{
-  if(dirty()&&record?.slot!=='rendered'){
+  if(dirty()){
     message('Änderungen werden gespeichert …');
-    record=await request(`/${id}/save`,{source,appearance,baseRevision:record?.latest||baseline});
+    record=await request(`/${id}/save`,{source,appearance,baseRevision:record?.revision??0});
     saved={...appearance};
   }
   returnToViewer();
@@ -140,36 +125,22 @@ $('back-to-flytastic').onclick=()=>{
   appearance={...saved};
   returnToViewer();
 };
-async function reviews(){
-  if(!user)return;const pending=await request('/reviews');$('reviews').replaceChildren();
-  for(const item of pending){const li=document.createElement('li'),link=document.createElement('a');link.href=`/house-editor.html?id=${item.id}&review=1`;link.textContent=`Entwurf ${item.latest} · ${new Date(item.date).toLocaleString('de-CH')}`;li.append(link);$('reviews').append(li);}
-}
-$('owner-access').onsubmit=async e=>{e.preventDefault();await guard(async()=>{({user}=await request('/owner/login',{key:$('owner-key').value}));$('owner-key').value='';await reviews();message('Prüfung entsperrt.');})();};
-$('logout').onclick=guard(async()=>{await request('/logout',{});user=null;$('reviews').replaceChildren();});
-$('reviews-load').onclick=guard(reviews);
-$('inspect-draft').onclick=guard(()=>loadRecord());$('reload').onclick=guard(()=>loadRecord());$('inspect-approved').onclick=guard(()=>loadRecord('rendered'));
-$('publish').onclick=guard(async()=>{record=await request(`/${id}/publish`,{baseRevision:record.latest,revision:record.revision});await reviews();message('Änderungen freigegeben.');});
-$('discard').onclick=guard(async()=>{
-  const result=await request(`/${id}/discard`,{baseRevision:record.latest,revision:record.revision});
-  if(result.removed){record=null;baseline=(await request(`/${id}?baseline=1`)).latest;appearance={};saved={};await preview();sync();}
-  else await loadRecord();await reviews();message('Änderungen verworfen.');
-});
 window.addEventListener('beforeunload',e=>{if(dirty()){e.preventDefault();e.returnValue='';}});
 window.addEventListener('pagehide',()=>{disposed=true;abort.abort();viewer.destroy();if(shader&&!shader.isDestroyed())shader.destroy();});
 async function boot(){
   try{const back=sessionStorage.getItem('flytastic:return');if(back?.startsWith('/?'))returnUrl=back;}catch{}
-  ({user}=await request('/session'));const query=new URLSearchParams(location.search);
-  if(query.has('review'))$('review').open=true;
-  if(query.has('id')){id=query.get('id');const existing=await request(`/${id}`);if(!existing)throw Error('Haus nicht gefunden.');source=existing.source;}
+  await request('/session');const query=new URLSearchParams(location.search);
+  if(query.has('id')){id=query.get('id');record=await request(`/${id}`);if(!record)throw Error('Haus nicht gefunden.');source=record.source;}
   else if(query.has('demo'))source={tile:{url:'https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/v1/20260520/demo.b3dm',frame:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],upAxis:'Z'},part:0,feature:0};
   else if(location.hash){const {view,...selected}=JSON.parse(decodeURIComponent(location.hash.slice(1)));source=selected;initialView=view;}
-  else if(query.has('review')){await reviews();message(user?'Haus aus der Prüfliste auswählen.':'Für die Prüfung entsperren.');return;}
   else throw Error('Bitte zuerst ein Haus im Flug auswählen.');
   if(source.tile.url.endsWith('/demo.b3dm'))house=prepareHouse(demoTriangles(C));
   else {const extracted=await extractBuilding(source,undefined,abort.signal,{preview:true});house=extracted.house;source=extracted.source;style=extracted.style;}
-  if(!id)id=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(appearanceKey(source)))),v=>v.toString(16).padStart(2,'0')).join('');
+  if(!id)id=await appearanceId(source);
   sphere=C.BoundingSphere.fromPoints(house.mesh.flatMap(t=>t.points.map(p=>new C.Cartesian3(...p.map((v,i)=>v+house.origin[i])))));resetView();
-  await loadRecord();await reviews();message('Haus drehen und Einstellungen direkt in der Vorschau prüfen.');
+  record??=await request(`/${id}`);
+  appearance={...record?.appearance};saved={...appearance};
+  await preview();sync();message('Haus drehen und Einstellungen direkt in der Vorschau prüfen.');
 }
 window.houseWorkshop={get state(){return {id,house,record,appearance:{...appearance},dirty:dirty(),views:{modelReady:Boolean(model?.ready),error}};},viewer};
 boot().catch(e=>message(e.message,true)).finally(()=>{busy=false;controls();});

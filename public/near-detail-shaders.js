@@ -16,7 +16,8 @@ export function createDetailShaderWarmup(C,viewer) {
     return {
       bind(commands,start){
         const data=entry.facades?.[part];
-        if(!texture&&data){
+        if(data){
+          texture?.destroy();
           texture=new C.Texture({context:viewer.scene.context,flipY:false,
             source:{width:data.width,height:data.height,arrayBufferView:data.pixels},
             sampler:new C.Sampler({minificationFilter:C.TextureMinificationFilter.NEAREST,magnificationFilter:C.TextureMagnificationFilter.NEAREST})});

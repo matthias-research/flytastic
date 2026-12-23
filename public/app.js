@@ -8,6 +8,7 @@ import { wgsToSwiss } from './swiss-coordinates.js';
 import { configureMapNavigation } from './map-navigation.js';
 import { createGeographicLabels } from './geographic-labels.js';
 import {flightDetailRadius,treeDetailRadius} from './near-detail-policy.js';
+import {appearanceId,resolvedAppearance,validateAppearance} from './house-appearance.js';
 import {configureOsmControls} from './osm.js';
 
 const $=id=>document.getElementById(id),surface=$('viewport'),params=new URLSearchParams(location.search);
@@ -137,7 +138,7 @@ $('near-detail').onchange=()=>{
   $('detail-surface-label').hidden=$('detail-surface-note').hidden=!nearDetail;
   const url=new URL(location.href);url.searchParams.set('detail',nearDetail?'1':'0');history.replaceState(null,'',url);
 };
-let selectedHouse,selectionGeneration=0,tapStart;const mapPointers=new Set();
+let selectedHouse,tapStart;const mapPointers=new Set();
 // Some phone browsers retarget the selection tap's compatibility click to a
 // button in the card that just appeared underneath the finger. Card actions
 // require their own press; keyboard/assistive activation has click detail 0.
@@ -148,7 +149,7 @@ $('house-card').addEventListener('click',e=>{
   if(e.detail!==0&&!houseCardPress){e.preventDefault();e.stopImmediatePropagation();}
   houseCardPress=false;
 },{capture:true});
-const closeHouse=()=>{selectionGeneration++;selectedHouse=null;$('house-card').hidden=true;renderer?.highlightHouse?.(null);};
+const closeHouse=()=>{selectedHouse=null;$('house-card').hidden=true;renderer?.highlightHouse?.(null);};
 $('house-dismiss').onclick=closeHouse;
 $('flight-controls-toggle').onclick=()=>{
   const collapsed=$('flight-controls').classList.toggle('collapsed');
@@ -175,11 +176,57 @@ $('locate').onclick=()=>{
     catch(e){notice=e.message;noticeUntil=performance.now()+7000;}finally{$('locate').disabled=false;}
   },()=>{$('locate').disabled=false;notice='Standort nicht verfügbar. Bitte Standortfreigabe und HTTPS prüfen.';noticeUntil=performance.now()+8000;},{enableHighAccuracy:true,timeout:15000,maximumAge:30000});
 };
+const clipboardKey='flytastic:house-appearance',houseApi='/api/house-appearance';
+let houseClipboard,copying=false;
+try{houseClipboard=validateAppearance(JSON.parse(sessionStorage.getItem(clipboardKey)));}catch{}
+function houseActions(){
+  $('copy-house').disabled=copying||Boolean(selectedHouse?.busy);
+  $('paste-house').disabled=copying||!houseClipboard||Boolean(selectedHouse?.busy);
+  $('customize-house').disabled=Boolean(selectedHouse?.busy);
+}
+async function transferHouse(paste){
+  const selection=selectedHouse;
+  if(!selection||copying||selection.busy||(paste&&!houseClipboard))return;
+  const {source}=selection,settings=houseClipboard;
+  const status=text=>{if(selection===selectedHouse)$('house-geometry').textContent=text;};
+  // Copy may still be reading the source when the next house is selected.
+  if(!paste)copying=true;
+  selection.busy=true;selection.action=true;houseActions();
+  status(paste?'Einstellungen werden eingefügt …':'Einstellungen werden kopiert …');
+  try{
+    const id=await appearanceId(source),url=houseApi+'/'+id;
+    const [response,session]=await Promise.all([fetch(url),paste&&fetch(houseApi+'/session')]);
+    if(!response.ok||paste&&!session.ok)throw Error();
+    const record=await response.json();
+    if(!paste){
+      const result=await selection.geometry;
+      houseClipboard=resolvedAppearance(source,result.triangles,selection.style,record?.appearance);
+      try{sessionStorage.setItem(clipboardKey,JSON.stringify(houseClipboard));}catch{}
+      status('Einstellungen kopiert.');
+      return;
+    }
+    const saved=await fetch(url+'/save',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({source,appearance:settings,baseRevision:record?.revision??0})});
+    if(saved.status===409)return status('Haus wurde inzwischen geändert. Bitte erneut prüfen.');
+    if(saved.status===429)return status('Zu viele Änderungen. Bitte später erneut versuchen.');
+    if(!saved.ok)throw Error();
+    const next=await saved.json();
+    renderer?.updateHouse?.(next);
+    status('Eingefügt und gespeichert.');
+  }catch{
+    status(paste?'Einfügen fehlgeschlagen. Bitte erneut versuchen.':'Kopieren fehlgeschlagen. Bitte erneut versuchen.');
+  }finally{
+    if(!paste)copying=false;
+    selection.busy=false;houseActions();
+  }
+}
+$('copy-house').onclick=()=>transferHouse(false);
+$('paste-house').onclick=()=>transferHouse(true);
 $('customize-house').onclick=()=>{
   if(!selectedHouse)return;pauseFlight();
   const returnUrl=new URL(location.href);returnUrl.hash=cameraHash(camera());
   try{sessionStorage.setItem('flytastic:return',returnUrl.pathname+returnUrl.search+returnUrl.hash);}catch{}
-  location.href=`/house-editor.html#${encodeURIComponent(JSON.stringify(selectedHouse))}`;
+  location.href=`/house-editor.html#${encodeURIComponent(JSON.stringify({...selectedHouse.source,view:selectedHouse.view}))}`;
 };
 surface.addEventListener('pointerdown',e=>{mapPointers.add(e.pointerId);if(mapPointers.size>1){tapStart=null;return;}tapStart={x:e.clientX,y:e.clientY,id:e.pointerId,moved:false};},{capture:true});
 surface.addEventListener('pointermove',e=>{if(tapStart&&Math.hypot(e.clientX-tapStart.x,e.clientY-tapStart.y)>8)tapStart.moved=true;},{capture:true});
@@ -188,15 +235,17 @@ surface.addEventListener('pointerup',e=>{
   mapPointers.delete(e.pointerId);const tap=tapStart;tapStart=null;if(!tap||tap.id!==e.pointerId||tap.moved||e.button!==0||modelId!=='swisstopo'||resetting)return;
   const r=surface.getBoundingClientRect(),source=renderer.pickHouse?.(e.clientX-r.left,e.clientY-r.top);
   if(!source){closeHouse();return;}pauseFlight();
-  selectedHouse={tile:{url:source.tile.url,frame:source.tile.frame,upAxis:source.tile.upAxis},part:source.part,feature:source.feature,members:source.members,buildingId:source.buildingId,view:renderer.editorView?.(e.clientX-r.left,e.clientY-r.top)};
+  const building={tile:{url:source.tile.url,frame:source.tile.frame,upAxis:source.tile.upAxis},part:source.part,feature:source.feature,members:source.members,buildingId:source.buildingId};
+  const selection=selectedHouse={source:building,style:source.style,view:renderer.editorView?.(e.clientX-r.left,e.clientY-r.top)};
   $('house-card').hidden=false;$('house-identity').textContent=source.buildingId?`Gebäude ${source.buildingId}`:'Gebäude ausgewählt';
   $('house-geometry').textContent='Geometrie wird geladen …';
-  const generation=++selectionGeneration,selection=selectedHouse;
-  import('./house-building.js').then(m=>m.extractBuilding(selection)).then(result=>{
-    if(generation!==selectionGeneration)return;
-    $('house-geometry').textContent='Dach, Wände und Fenster anpassen.';
+  houseActions();
+  selection.geometry=import('./house-building.js').then(m=>m.extractBuilding({...building,roofs:source.roofs}));
+  selection.geometry.then(result=>{
+    if(selection!==selectedHouse)return;
+    if(!selection.action)$('house-geometry').textContent='Dach, Wände und Fenster anpassen.';
     renderer.highlightHouse?.(result.triangles);
-  }).catch(()=>{if(generation===selectionGeneration)$('house-geometry').textContent='Geometrie nicht verfügbar';});
+  }).catch(()=>{if(selection===selectedHouse&&!selection.action)$('house-geometry').textContent='Geometrie nicht verfügbar';});
   $('view-options').hidden=true;$('view-menu').setAttribute('aria-expanded','false');
 },{capture:true});
 $('detail-surface').onchange=()=>{

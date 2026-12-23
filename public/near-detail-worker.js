@@ -71,15 +71,19 @@ async function photo(x,y,signal) {
     const data=ctx.getImageData(0,0,256,256).data;photos.set(key,data);while(photos.size>32)photos.delete(photos.keys().next().value);return data;
   } finally {bitmap.close();}
 }
+let appearances=new Map();
+function facadeData(tile,cached){
+  return {url:tile.url,tile,cached,parts:[],records:appearances,edited:new Set()};
+}
 async function colorsFor(tile,buffer,signal) {
   // Cache only compact RGB values; source revision, transforms and monthly photo
   // edition participate in identity. Geometry always retains HTTP cache rules.
   const cacheKey=new URL(`/near-colors/v1/${new Date().toISOString().slice(0,7)}/${encodeURIComponent(tile.url+JSON.stringify(tile.frame))}`,self.location.origin).href;
   let cache,hit;try{cache=await caches.open('flytastic-detail-colors');hit=await cache.match(cacheKey);}catch{}
   if(hit&&tile.kind==='trees')return {colors:await hit.json(),cached:true};
-  const facades=tile.kind==='houses'?{url:tile.url,cached:Boolean(hit),parts:[]}:undefined;
+  const facades=tile.kind==='houses'?facadeData(tile,Boolean(hit)):undefined;
   const samples=tile.kind==='trees'?treeSamples(buffer,tile.frame):await buildingSamples(buffer,tile.frame,draco,tile.upAxis,undefined,undefined,facades);
-  if(hit)return {colors:await hit.json(),cached:true,facades:facades.parts};
+  if(hit)return {colors:await hit.json(),cached:true,facades:facades.parts,customHouses:facades.edited.size};
   if(samples.reduce((n,part)=>n+part.length,0)>DETAIL.maxFeatures)throw Error('Detail feature count exceeds budget');
   const pixels=new Map();
   function points(feature) {
@@ -105,7 +109,7 @@ async function colorsFor(tile,buffer,signal) {
   }));
   if(signal.aborted)throw signal.reason;
   if(cache)try{await cache.put(cacheKey,new Response(JSON.stringify(colors)));const keys=await cache.keys();for(const key of keys.slice(0,Math.max(0,keys.length-128)))await cache.delete(key);}catch{}
-  return {colors,cached:false,facades:facades?.parts};
+  return {colors,cached:false,facades:facades?.parts,customHouses:facades?.edited.size};
 }
 async function walkGrid(east,north,cell){
   const {walkRegion,walkVertex,createWalkGrid}=await import('./walk-surface.js');
@@ -131,6 +135,18 @@ async function walkGrid(east,north,cell){
   return surface.grid;
 }
 self.onmessage=async({data})=>{
+  if(data.type==='appearances'){appearances=data.records;return;}
+  if(data.type==='appearance'){appearances.set(data.key,data.appearance);return;}
+  if(data.type==='facades'){
+    const {tile,id,refresh}=data;
+    try{
+      const buffer=await response(data.blob||tile.url,undefined,16*1024*1024);
+      const facade=facadeData(tile,true);
+      await buildingSamples(buffer,tile.frame,draco,tile.upAxis,undefined,undefined,facade);
+      self.postMessage({type:'facades',id,refresh,facades:facade.parts,customHouses:facade.edited.size},facade.parts.map(f=>f.pixels.buffer));
+    }catch(error){self.postMessage({type:'facades',id,refresh,error:error.message});}
+    return;
+  }
   if(data.type==='walk'){
     try{
       const grid=await walkGrid(data.east,data.north,data.cell);
@@ -149,16 +165,10 @@ self.onmessage=async({data})=>{
         const props=tileParts(buffer)[source.part].properties,f=source.feature;
         data.modelOptions.style=facadeStyle(props.UUID?.[f]||props['gml:id']?.[f],props.EGID?.[f]||`${data.tile.url}:${source.part}:${f}`);
       }
-      const triangles=await buildingSamples(buffer,data.tile.frame,draco,data.tile.upAxis,{part:data.part,feature:data.feature,roofs:data.modelOptions?.roofs});
-      if(data.modelOptions){
-        const {prepareHouse,houseGlb}=await import('./house-model.js');
-        const {customWallGrid}=await import('./building-appearance.js');
-        const {style,appearance}=data.modelOptions;
-        const model=prepareHouse(triangles);
-        if(data.modelOptions.preview){self.postMessage({type:'extracted',id:data.id,house:model,style,source:resolveBuildingSource(buffer,data)});return;}
-        const facade=customWallGrid(model,style,appearance);
-        const glb=houseGlb(model);
-        self.postMessage({type:'extracted',id:data.id,house:{origin:model.origin,glb,facade}},[facade.pixels.buffer]);
+      const triangles=await buildingSamples(buffer,data.tile.frame,draco,data.tile.upAxis,{part:data.part,feature:data.feature,roofs:data.modelOptions?.roofs??data.roofs});
+      if(data.modelOptions?.preview){
+        const {prepareHouse}=await import('./house-model.js');
+        self.postMessage({type:'extracted',id:data.id,house:prepareHouse(triangles),style:data.modelOptions.style,source:resolveBuildingSource(buffer,data)});
         return;
       }
       const source=resolveBuildingSource(buffer,data);
@@ -177,18 +187,18 @@ self.onmessage=async({data})=>{
     try {
       self.postMessage({type:'progress',stage:`preparing ${data.tile.kind}`});
       let buffer=await response(data.tile.url,controller.signal,data.colorsOnly?16*1024*1024:DETAIL.maxBytes);
-      const {colors,cached,facades}=await colorsFor(data.tile,buffer,controller.signal);
+      const {colors,cached,facades,customHouses}=await colorsFor(data.tile,buffer,controller.signal);
       const transfer=facades?.map(f=>f.pixels.buffer)??[];
       if(data.colorsOnly){
         let trees;
         if(data.treeDetail){
           try{trees=treeTransforms(buffer,data.tile.frame);}catch{/* Keep the original tile. */}
         }
-        if(!controller.signal.aborted)self.postMessage({type:'prepared',id:data.id,colors,cached,trees,facades},trees?.filter(Boolean).map(a=>a.buffer)??transfer);
+        if(!controller.signal.aborted)self.postMessage({type:'prepared',id:data.id,colors,cached,customHouses,trees,facades},trees?.filter(Boolean).map(a=>a.buffer)??transfer);
         return;
       }
       if(data.tile.kind==='trees')buffer=absoluteTreeModels(buffer,data.tile.url);
-      if(!controller.signal.aborted)self.postMessage({type:'prepared',id:data.id,colors,cached,buffer,facades},[buffer,...transfer]);
+      if(!controller.signal.aborted)self.postMessage({type:'prepared',id:data.id,colors,cached,customHouses,buffer,facades},[buffer,...transfer]);
     } catch(error){if(!controller.signal.aborted)self.postMessage({type:'prepared',id:data.id,error:String(error.message||error)});}
   }
 };

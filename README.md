@@ -73,21 +73,28 @@ If saving fails, the editor stays open with your changes. Contributions require
 no account. Building UUIDs keep settings associated across source tile revisions;
 otherwise settings belong to the selected source tile and feature.
 
-Open **Ansicht → Hausänderungen prüfen** for owner review. Drafts appear publicly;
-owner approval retains a trusted fallback. Discard restores the approved settings
-or removes an unapproved contribution. Concurrent saves reject stale revisions.
-Owner access uses `FLYTASTIC_OWNER_KEY`, or the generated `owner-key` in
-`.local/house-textures/`. `FLYTASTIC_TEXTURES` overrides the storage directory.
+To match several houses, select a house and click **Kopieren** below
+**Haus anpassen**. Select another house and click **Einfügen** to apply and
+save the settings immediately. The clipboard stays in the current browser tab
+for repeated pastes. It includes the source house's generated colors and window
+dimensions when those controls are automatic. Each target keeps its own geometry.
 
-The editor and viewer use `/api/house-appearance`. On first use, the store
-copies only the parameter entries from the previous index into
-`appearances.json`. It preserves the original files and skips legacy records.
+Each house has one set of saved settings. Each save immediately replaces the
+previous settings for everyone. If someone else saved changes while you were
+editing, reload the house before saving again. A revision number detects this
+conflict without storing earlier settings.
+
+The editor and viewer use `/api/house-appearance`. On first use the store
+keeps the settings previously shown in the viewer for each edited house,
+removes any separate approval copy and updates `appearances.json`. It leaves
+archived photo and paint records alone. Local settings live in
+`.local/house-textures/` unless you set `FLYTASTIC_TEXTURES`.
 The old `/api/house-textures` routes return HTTP 410, including direct links
 to photos and painted images.
 
 Try `/house-editor.html?demo=1` for an offline synthetic house. Run
 `npm run test:house-appearance` for Chrome checks of the preview, saves, reloads,
-review and mobile layout. Screenshots use isolated `.local/house-appearance-browser-*/`
+Cancel and mobile layout. Screenshots use isolated `.local/house-appearance-browser-*/`
 directories. The [archived texturing tools](archive/house-texturing/) are separate from the application.
 
 ### House numbers (Swisstopo)
@@ -264,9 +271,15 @@ area-weighted samples inside the largest roof triangles, rejecting brightness
 outliers. The worker groups adjoining vertical triangles into walls and fits
 whole window columns and rows below the eaves. Narrow walls, short spans and
 parts with ambiguous or oversized wall meshes keep the palette alone. An
-RGBA8 lookup for each resident part stores one color per feature and one
-window coordinate pair per wall vertex. It uses the existing geometry and
-requires no separate imagery requests or window draw calls.
+RGBA8 lookup for each resident part uses four texels (16 bytes) per feature
+and a window coordinate pair per wall vertex. The map and flight renderers
+share one request to `/api/house-appearance/batch` per viewer. The response
+contains building keys and settings. Each scenery worker looks up saved colors,
+window sizes, visibility and shutters during tile preparation. It uses the
+saved spacing to calculate the grid before the first draw, including when
+aerial colors are cached. A paste refreshes the affected tile's lookup while
+keeping its geometry. If the batch is unavailable, the viewer uses automatic
+settings so the landscape remains visible.
 Trees reuse SwissExplorer's canopy sampling and woodland color
 constraints. The shapes remain opaque, with a short ordered-pixel transition;
 colors are ready before geometry is revealed. Photo colors use zoom 17, while the existing terrain imagery
@@ -603,30 +616,24 @@ npm run deploy
 ```
 
 `npm run deploy` builds and publishes the app and vendor assets. It preserves
-saved settings and owner sessions. Deployments are manual; a Git push does not
+saved settings. Deployments are manual; a Git push does not
 publish. `npm run deploy:preview` runs the Cloudflare runtime locally; create an
-ignored `.dev.vars` with test-only `OWNER_KEY` and `SESSION_SECRET` values before
+ignored `.dev.vars` with a test-only `SESSION_SECRET` value before
 using the editor locally. Preview storage is separate from production.
 
 The Worker serves static assets and the original landscape API. Original imagery
-archives live as 32 MiB R2 chunks and are decoded on demand. House settings and review
-revisions use the existing SQLite-backed Durable Object. The house editor
+archives live as 32 MiB R2 chunks and are decoded on demand. House settings
+use the existing SQLite-backed Durable Object. The house editor
 does not access R2. Guest sessions use signed, secure, HTTP-only cookies.
 Contribution writes are limited to 60 per hour per guest session and IP address.
-Owner login permits 10 attempts
-per 15 minutes per IP.
-
-Owner review currently uses the same private key as local hosting, from
-`.local/house-textures/owner-key`, installed as the Worker `OWNER_KEY` secret.
-Cloudflare Access email login and Turnstile are not configured. The current
+The current
 shared appearance index is intended for the initial deployment; partitioned
 geographic lookup is still needed before nationwide contribution volume.
 
 Initial provisioning used `scripts/configure-cloudflare-secrets.mjs` and
 `scripts/upload-cloudflare-data.mjs` for the landscape data. Running secret
 configuration again rotates the session-signing secret. Ordinary deployments
-do not require either script. Local files and the owner key are excluded
-from app builds.
+do not require either script. Local files are excluded from app builds.
 
 `node scripts/check-deployment.mjs` checks the live viewers, landscape data,
 appearance index, editor and retirement of the old routes.
@@ -634,7 +641,7 @@ appearance index, editor and retirement of the old routes.
 ## Temporary phone preview
 
 A protected Cloudflare Quick Tunnel can expose the local server over HTTPS while
-keeping the app and texture files on this PC. Install the official portable
+keeping the app and house settings on this PC. Install the official portable
 `cloudflared-windows-amd64.exe` as `.local/tools/cloudflared.exe`, then run:
 
 ```powershell
@@ -644,9 +651,8 @@ keeping the app and texture files on this PC. Install the official portable
 The launcher requires a free port (3000 by default), starts hidden tunnel/server
 processes, and prints the temporary URL. Cloudflare restricts access to the
 specified email through a one-time PIN. The launcher sets
-`FLYTASTIC_PUBLIC_ORIGIN` to that exact HTTPS origin so photo saves and owner
-sessions work through the tunnel; forwarded proxy headers are not trusted as an
-origin allowlist. Local HTTP access remains available.
+`FLYTASTIC_PUBLIC_ORIGIN` to that exact HTTPS origin so house saves work through the
+tunnel. Forwarded proxy headers are not trusted as an origin allowlist. Local HTTP access remains available.
 
 The PC must stay awake with its network connected. Logs and process information
 are saved under `.local/`. Close the temporary preview with:

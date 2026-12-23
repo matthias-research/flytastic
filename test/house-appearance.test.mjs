@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {mkdtemp,mkdir,readdir,writeFile,readFile} from 'node:fs/promises';
 import path from 'node:path';
-import {appearanceKey,validateAppearance} from '../public/house-appearance.js';
+import {appearanceKey,resolvedAppearance,validateAppearance} from '../public/house-appearance.js';
 import {createHouseStore} from '../lib/house-store.mjs';
 import {createCloudStorage} from '../cloudflare/storage.mjs';
 import {callHouseStore} from '../cloudflare/http-adapter.mjs';
@@ -27,6 +27,17 @@ test('appearance identity follows the building UUID across source revisions',()=
   for(const windows of ['false',0,null])assert.throws(()=>validateAppearance({windows}));
 });
 
+test('copy resolves generated colors and windows while keeping explicit settings',()=>{
+  const triangles=[{roofColor:null,churchType:'church'},{roofColor:[160,110,36]}];
+  const style=[238,232,225,0];
+  const automatic=resolvedAppearance(source,triangles,style);
+  assert.deepEqual(automatic,{roofColor:'#a06e24',wallColor:'#eee8e1',windowSpacing:2.45,windowWidthRatio:1.2*0.196*2,windowHeightRatio:0.85});
+  assert.deepEqual(validateAppearance(resolvedAppearance(source,triangles,style,settings)),settings);
+  const older=resolvedAppearance(source,triangles,style,{windowWidth:1.2});
+  assert.equal(older.windowWidthRatio,automatic.windowWidthRatio*1.2);
+  assert.ok(!('windowWidth' in older));
+});
+
 test('startup retains existing appearance settings without opening or modifying archived records',async()=>{
   await mkdir('.local',{recursive:true});
   const directory=await mkdtemp(path.resolve('.local/appearance-test-'));
@@ -39,11 +50,12 @@ test('startup retains existing appearance settings without opening or modifying 
   await mkdir(path.join(directory,'assets'));
   const jpeg=path.join(directory,'assets',legacy+'.jpeg');
   await writeFile(jpeg,'archived');
-  const handler=createHouseStore(directory,{ownerKey:'test-key'});
+  const handler=createHouseStore(directory);
   const get=path=>callHouseStore(handler,new Request('http://localhost/api/house-appearance'+path));
   assert.deepEqual((await (await get('')).json()).map(item=>item.id),[id]);
   assert.deepEqual((await (await get('/'+id)).json()).appearance,settings);
   assert.equal(await (await get('/'+legacy)).json(),null);
+  assert.deepEqual(await (await get('/batch')).json(),[[appearanceKey(source),settings]]);
   for(const route of ['/photos','/photos/'+legacy+'/abc','/assets/'+legacy+'.jpeg','/assets/'+legacy+'.png','/preparation/'+legacy]){
     assert.equal((await get(route)).status,410);
   }
@@ -52,15 +64,33 @@ test('startup retains existing appearance settings without opening or modifying 
   assert.equal(await readFile(path.join(directory,legacy+'.json'),'utf8'),'Archived, not a JSON document');
 });
 
-for(const cloud of [false,true])test(`appearance save, review and reset need no layout or assets (${cloud?'cloud':'disk'})`,async()=>{
+test('upgrade keeps the visible settings, drops the approved fallback and preserves the concurrency token',async()=>{
+  await mkdir('.local',{recursive:true});
+  const directory=await mkdtemp(path.resolve('.local/appearance-test-'));
+  const index=path.join(directory,'appearances.json'),file=path.join(directory,id+'.json');
+  const previousIndex=JSON.stringify({[id]:{id,source,latest:4,appearance:true,published:1,finalized:true,pendingReview:true}});
+  await writeFile(index,previousIndex);
+  await writeFile(file,JSON.stringify({id,source,sequence:4,finalized:true,approvedBy:'Hosting owner',
+    draft:{revision:3,appearance:settings},rendered:{revision:1,appearance:{windows:true}}}));
+  const get=async()=>callHouseStore(createHouseStore(directory),new Request('http://localhost/api/house-appearance/'+id));
+  const expected={id,source,revision:4,appearance:settings};
+  assert.deepEqual(await (await get()).json(),expected);
+  assert.deepEqual(JSON.parse(await readFile(file,'utf8')),expected);
+  assert.deepEqual(JSON.parse(await readFile(index,'utf8')),{[id]:{id,source,revision:4,appearance:true,settings}});
+  // An interrupted upgrade may have written the house but not yet updated the index.
+  await writeFile(index,previousIndex);
+  assert.deepEqual(await (await get()).json(),expected);
+  assert.deepEqual(JSON.parse(await readFile(index,'utf8')),{[id]:{id,source,revision:4,appearance:true,settings}});
+});
+
+for(const cloud of [false,true])test(`saving replaces the only stored appearance (${cloud?'cloud':'disk'})`,async()=>{
   await mkdir('.local',{recursive:true});const directory=await mkdtemp(path.resolve('.local/appearance-test-'));
   const files=new Map();
   const storage=cloud?createCloudStorage({get:async k=>files.get(k),put:async(k,v)=>files.set(k,v),delete:async k=>files.delete(k)}):undefined;
-  const start=()=>createHouseStore(cloud?'/textures':directory,{ownerKey:'test-key',...(storage?{storage}:{})});
-  let handler=start(),cookie='';
-  async function send(route='',data,owner=false){
-    const response=await callHouseStore(handler,new Request('http://localhost/api/house-appearance'+route,{...(data===undefined?{}:{method:'POST',body:JSON.stringify(data)}),headers:{...(data===undefined?{}:{'Content-Type':'application/json'}),...(owner?{Cookie:cookie}:{})}}));
-    if(response.headers.get('set-cookie'))cookie=response.headers.get('set-cookie').split(';')[0];
+  const start=()=>createHouseStore(cloud?'/textures':directory,storage?{storage}:{});
+  let handler=start();
+  async function send(route='',data){
+    const response=await callHouseStore(handler,new Request('http://localhost/api/house-appearance'+route,{...(data===undefined?{}:{method:'POST',body:JSON.stringify(data)}),headers:{...(data===undefined?{}:{'Content-Type':'application/json'})}}));
     return {status:response.status,body:await response.json()};
   }
   for(const [route,data] of [['/prepare',{source}],['/photos',{source,image:'x'}],[`/${id}/layout`,{source}],[`/${id}/save`,{source,colors:{},baseRevision:0}]])assert.equal((await send(route,data)).status,410);
@@ -69,15 +99,19 @@ for(const cloud of [false,true])test(`appearance save, review and reset need no 
   let saved=await send(`/${id}/save`,{source,baseRevision:0,appearance:settings});assert.equal(saved.status,200);assert.equal(saved.body.house,undefined);assert.equal(saved.body.atlas,undefined);
   assert.deepEqual(saved.body.appearance,settings);assert.equal((await send()).body[0].appearance,true);
   assert.equal((await send(`/${id}/save`,{source,baseRevision:0,appearance:{}})).status,409);
-  assert.equal((await send(`/${id}/publish`,{baseRevision:1,revision:1})).status,403);
-  await send('/owner/login',{key:'test-key'});
-  assert.equal((await send(`/${id}/publish`,{baseRevision:1,revision:1},true)).status,200);
-  await send(`/${id}/save`,{source,baseRevision:1,appearance:{}});
-  assert.deepEqual((await send(`/${id}?slot=rendered`)).body.appearance,settings);
-  assert.deepEqual((await send(`/${id}`)).body.appearance,{});
-  assert.deepEqual((await send(`/${id}/discard`,{baseRevision:2,revision:2},true)).body.appearance,settings);
-  // Reloading the storage adapter must retain the settings and conflict revision.
-  handler=start();assert.deepEqual((await send(`/${id}`)).body.appearance,settings);
-  assert.equal((await send(`/${id}`)).body.latest,3);
+  for(const route of ['/owner/login',`/${id}/publish`,`/${id}/discard`])assert.equal((await send(route,{})).status,404);
+  for(const route of ['/reviews',`/${id}/history`])assert.equal((await send(route)).status,404);
+  const next={id,source,revision:2,appearance:{wallColor:'#225588'}};
+  saved=await send(`/${id}/save`,{source,baseRevision:1,appearance:next.appearance});
+  assert.deepEqual(saved.body,next);
+  assert.deepEqual((await send()).body,[{id,source,revision:2,appearance:true}]);
+  assert.deepEqual((await send('/batch')).body,[[appearanceKey(source),next.appearance]]);
+  assert.deepEqual((await send(`/${id}`)).body,next);
+  const raw=cloud?files.get('file:'+id+'.json'):await readFile(path.join(directory,id+'.json'),'utf8');
+  assert.deepEqual(JSON.parse(raw),next,'The previous settings are no longer stored');
+  handler=start();
+  assert.deepEqual((await send(`/${id}`)).body,next);
+  assert.equal((await send(`/${id}/save`,{source,baseRevision:1,appearance:settings})).status,409);
+  assert.deepEqual((await send(`/${id}/save`,{source,baseRevision:2,appearance:{}})).body.appearance,{});
   if(cloud)assert.deepEqual([...files.keys()].sort(),[`file:${id}.json`,'file:appearances.json'].sort());else assert.deepEqual((await readdir(directory)).sort(),[`${id}.json`,'appearances.json'].sort());
 });

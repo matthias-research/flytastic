@@ -6,7 +6,7 @@ import path from 'node:path';
 
 const port=process.env.TEST_PORT||'3051',base=`http://127.0.0.1:${port}`,directory=path.resolve(`.local/protected-decoders-${Date.now()}`);
 await mkdir(directory,{recursive:true});let browser,logs='';
-const server=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:port,FLYTASTIC_TEXTURES:directory,FLYTASTIC_OWNER_KEY:'decoder-check'},windowsHide:true,stdio:['ignore','pipe','pipe']});
+const server=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:port,FLYTASTIC_TEXTURES:directory},windowsHide:true,stdio:['ignore','pipe','pipe']});
 server.stdout.on('data',b=>logs+=b);server.stderr.on('data',b=>logs+=b);
 try {
   for(let i=0;i<80;i++){try{if((await fetch(base+'/api/models')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));}

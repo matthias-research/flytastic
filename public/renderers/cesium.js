@@ -7,6 +7,7 @@ import { withTerrainNormals } from '../terrain-normals.js';
 import {configureAmbientOcclusion} from '../ambient-occlusion.js';
 import {flightDetailRadius} from '../near-detail-policy.js';
 import {createOsmOverlay} from './osm.js';
+import {createHouseBatch} from '../house-overrides.js';
 import {createHouseNumbers} from '../house-numbers.js';
 import {createLabelVisibility} from './label-visibility.js';
 
@@ -67,7 +68,7 @@ export function createRenderer({canvas,host,credits}) {
   let C,viewer,loading=0,lastGlCheck=0,glError=0,renderError='',providerErrors=0;
   let groundSampler,surfaceProvider,base,flattened;
   let snowMaterial,osm,houseNumbers,labelVisibility,walkLabels;
-  let detail,viewDetail,viewShown=false,flightControlled=false,detailEnabled=false,detailGeneration=0,detailError='',disposed=false;
+  let houseBatch,detail,viewDetail,viewShown=false,flightControlled=false,detailEnabled=false,detailGeneration=0,detailError='',disposed=false;
   let detailSurface=false,detailTerrain;
   let flightRadius=800,treeRadius=100;
   let houseAppearance={lights:1,ambient:1,walls:'#e9e7e2'};
@@ -187,11 +188,12 @@ export function createRenderer({canvas,host,credits}) {
       detailEnabled=Boolean(enabled);const generation=++detailGeneration;
       detailError='';applyTerrain();
       if(!enabled)return;
+      houseBatch??=createHouseBatch();
       Promise.all([import('../near-detail.js'),detailSurface?import('../tile-detail-terrain.js'):null,import('../view-detail.js')]).then(([module,surfaceModule,viewModule])=>{
         if(!disposed&&detailEnabled&&generation===detailGeneration){
           if(surfaceModule){detailTerrain=surfaceModule.createTileDetailTerrain(C,viewer,base,surfaceProvider);applyTerrain();}
-          detail=module.createNearDetail(C,viewer,{terrain:detailTerrain,materialDetail});detail.setHouseAppearance(houseAppearance);detail.setRadius(flightRadius);
-          viewDetail=viewModule.createViewDetail(C,viewer,{enabled:!flightControlled||!detailSurface,materialDetail});viewDetail.setHouseAppearance(houseAppearance);viewDetail.setRadius(flightControlled?flightRadius:0);
+          detail=module.createNearDetail(C,viewer,{houseBatch,terrain:detailTerrain,materialDetail});detail.setHouseAppearance(houseAppearance);detail.setRadius(flightRadius);
+          viewDetail=viewModule.createViewDetail(C,viewer,{houseBatch,enabled:!flightControlled||!detailSurface,materialDetail});viewDetail.setHouseAppearance(houseAppearance);viewDetail.setRadius(flightControlled?flightRadius:0);
         }
       }).catch(e=>{if(generation===detailGeneration)detailError=e.message;});
     },
@@ -214,6 +216,10 @@ export function createRenderer({canvas,host,credits}) {
         const n=C.Cartesian3.normalize(C.Cartesian3.cross(C.Cartesian3.subtract(b,a,new C.Cartesian3()),C.Cartesian3.subtract(c,a,new C.Cartesian3()),new C.Cartesian3()),new C.Cartesian3());
         for(let i=0;i<3;i++){const p=t.points[i],q=t.points[(i+1)%3],k=[key(p),key(q)].sort().join('|');const edge=edges.get(k);if(edge)edge.normals.push(n);else edges.set(k,{p,q,normals:[n]});}}
       let i=0;for(const edge of edges.values())if(edge.normals.length===1||edge.normals.some(n=>Math.abs(C.Cartesian3.dot(n,edge.normals[0]))<.99))viewer.entities.add({id:`selected-house:${i++}`,polyline:{positions:[edge.p,edge.q].map(p=>new C.Cartesian3(...p)),width:4,material:C.Color.YELLOW,arcType:C.ArcType.NONE}});
+    },
+    updateHouse(record){
+      houseBatch?.update(record);
+      for(const layer of [detail,viewDetail])layer?.updateHouse(record);
     },
     pickHouse(x,y){return viewShown?viewDetail?.pickHouse(x,y):detail?.pickHouse(x,y);},
     editorView(x,y){const array=p=>[p.x,p.y,p.z],ray=viewer.camera.getPickRay(new C.Cartesian2(x,y));return {position:array(viewer.camera.positionWC),direction:array(viewer.camera.directionWC),up:array(viewer.camera.upWC),rayDirection:array(ray.direction)};},

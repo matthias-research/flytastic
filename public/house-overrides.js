@@ -1,60 +1,64 @@
-import {loadHouseModel} from './house-model.js';
-import {housesOverlap,sourceMembers,buildingUuid,resolveHouseMembers} from './house-source.js';
-import {extractBuilding} from './house-building.js';
+import {sameHouseTile,sourceMembers} from './house-source.js';
 import {facadeStyle} from './building-appearance.js';
+import {appearanceKey,validateAppearance} from './house-appearance.js';
 
-// Only parameter edits replace scenery. Leave archived paint and photo
-// records untouched, including on houses that have no new edits.
-export function createHouseOverrides(C,viewer,shaderFactory,warmup,excludeHouse) {
-  let disposed=false;
-  const abort=new AbortController();
-  const manifest=fetch('/api/house-appearance',{signal:abort.signal}).then(r=>{if(!r.ok)throw Error('House index unavailable');return r.json();})
-    .then(items=>items.filter(item=>item.appearance===true))
-    .catch(()=>[]);
-  async function attach(entry) {
-    entry.customStarted=true;
-    const records=await manifest;if(disposed||entry.dead||!records.length)return;
-    const identities=entry.parts.map(part=>Array.from({length:part.featuresLength},(_,i)=>{const f=part.getFeature(i);return f.getProperty('UUID')||f.getProperty('gml:id');}));
-    const items=records.filter(r=>(r.source.tile.url===entry.tile.url&&JSON.stringify(r.source.tile.frame)===JSON.stringify(entry.tile.frame)||
-      r.source.buildingId&&identities.some(part=>part.some(value=>buildingUuid(value)===r.source.buildingId)))&&
-      !(excludeHouse&&(housesOverlap(r.source,excludeHouse)||r.source.buildingId&&r.source.buildingId===excludeHouse.buildingId)));
-    for(const item of items) {
-      if(disposed||entry.dead)return;
-      let owned;
-      try {
-        const url=`/api/house-appearance/${item.id}?slot=draft`;
-        entry.overrideAbort||=new AbortController();
-        const response=await fetch(url,{signal:AbortSignal.any([abort.signal,entry.overrideAbort.signal])});
-        if(!response.ok)throw Error('House record unavailable');
-        const record=await response.json();if(!record?.appearance||disposed||entry.dead)continue;
-        let source=record.source;
-        if(source.buildingId) {
-          const part=identities.findIndex(values=>values.some(value=>buildingUuid(value)===source.buildingId));
-          if(part<0)continue;
-          const feature=identities[part].findIndex(value=>buildingUuid(value)===source.buildingId);
-          source={tile:entry.tile,...resolveHouseMembers(identities,part,feature)};
-        }
-        const buffer=await (await fetch(entry.blob,{signal:entry.overrideAbort.signal})).arrayBuffer();
-        const members=sourceMembers(source);
-        const features=members.map(m=>{const part=entry.parts[m.part];return part&&m.feature<part.featuresLength?part.getFeature(m.feature):undefined;});
-        if(features.some(f=>!f))continue;
-        const first=features[0],{part,feature}=source;
-        const style=facadeStyle(first.getProperty('UUID')||first.getProperty('gml:id'),first.getProperty('EGID')||`${entry.tile.url}:${part}:${feature}`);
-        const roofs=Object.fromEntries(members.map((m,i)=>[m.part+':'+m.feature,features[i].color.toBytes().slice(0,3)]));
-        const {house}=await extractBuilding(source,buffer,entry.overrideAbort.signal,{style,roofs,appearance:record.appearance});
-        if(disposed||entry.dead)continue;
-        const shader=shaderFactory({house,appearance:record.appearance});owned={shader,entry,ready:false,gpuPending:new Set(),canDraw:entry.canDraw};entry.customModels.push(owned);
-        owned.onGpuReady=()=>{if(entry.dead||disposed)return;owned.ready=true;for(const feature of features)feature.color=new C.Color(1,1,1,0);};
-        const model=await loadHouseModel(C,viewer,house,{customShader:shader,id:{houseSource:source}});owned.model=model;
-        if(disposed||entry.dead){viewer.scene.primitives.remove(model);continue;}
-        // Keep the original visible until the replacement is actually ready to render.
-        owned.detach=warmup.attach(model,owned);
-      }catch(e){if(owned){owned.error=true;if(!owned.shader.isDestroyed())owned.shader.destroy();}if(!disposed&&!entry.dead)console.warn('Custom house retained its fallback:',e.message);}
-    }
-  }
+function featureStyle(entry,source,features){
+  const first=features[0],{part,feature}=source;
+  const style=facadeStyle(first.getProperty('UUID')||first.getProperty('gml:id'),first.getProperty('EGID')||`${entry.tile.url}:${part}:${feature}`);
+  const roofs=Object.fromEntries(sourceMembers(source).map((m,i)=>[m.part+':'+m.feature,features[i].color.toBytes().slice(0,3)]));
+  return {style,roofs};
+}
+
+export function houseSelection(entry,members){
+  const features=sourceMembers(members).map(m=>entry.parts[m.part].getFeature(m.feature));
+  return {tile:entry.tile,...members,...featureStyle(entry,members,features)};
+}
+
+// One compact download per viewer. Each long-lived scenery worker receives
+// its own lookup once, then only individual changes made by this viewer.
+export function createHouseBatch(){
+  const records=new Map(),installed=new WeakSet();
+  let loaded=false;
+  const ready=fetch('/api/house-appearance/batch',{signal:AbortSignal.timeout(8000)})
+    .then(async response=>{
+      if(!response.ok)throw Error('House settings unavailable');
+      for(const [key,appearance] of await response.json()){
+        if(records.has(key))continue;
+        try{records.set(key,validateAppearance(appearance));}catch{console.warn('Ignoring invalid house parameters');}
+      }
+    }).catch(error=>console.warn('Using automatic house settings:',error.message))
+    .finally(()=>{loaded=true;});
   return {
-    attach,
-    drop(entry){entry.overrideAbort?.abort();for(const owned of entry.customModels||[]){owned.detach?.();if(owned.model&&!owned.model.isDestroyed())viewer.scene.primitives.remove(owned.model);if(!owned.shader.isDestroyed())owned.shader.destroy();}entry.customModels=[];},
-    dispose(){disposed=true;abort.abort();},
+    ready,
+    install(worker){
+      if(!loaded)return false;
+      if(!installed.has(worker)){
+        worker.postMessage({type:'appearances',records});
+        installed.add(worker);
+      }
+      return true;
+    },
+    update(record){records.set(appearanceKey(record.source),record.appearance);},
   };
+}
+
+// A paste can change spacing. Recompute the affected tile's grid on its
+// existing worker and swap the lookup without replacing any Cesium models.
+export function refreshHouse(worker,entries,record){
+  if(!worker)return;
+  worker.postMessage({type:'appearance',key:appearanceKey(record.source),appearance:record.appearance});
+  for(const entry of entries){
+    if(entry.tile.kind!=='houses'||!sameHouseTile(entry,record.source))continue;
+    if(!entry.id)continue;
+    entry.refresh=(entry.refresh??0)+1;
+    worker.postMessage({type:'facades',id:entry.id,refresh:entry.refresh,tile:{...entry.tile,bounds:undefined},blob:entry.blob});
+  }
+}
+
+export function applyFacades(entry,data){
+  if(data.error){console.warn('House refresh failed:',data.error);return;}
+  if((entry.appliedRefresh??0)>(data.refresh??0)||data.refresh&&data.refresh!==entry.refresh)return;
+  entry.facades=data.facades;
+  entry.customHouses=data.customHouses??0;
+  entry.appliedRefresh=data.refresh??0;
 }

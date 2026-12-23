@@ -1,5 +1,6 @@
 import {identity,multiply,transform,geographic,DETAIL} from './near-detail-policy.js';
 import {buildingUuid,resolveHouseMembers,sourceMembers} from './house-source.js';
+import {appearanceKey} from './house-appearance.js';
 import {facadePixels,facadeStyle,wallGrid} from './building-appearance.js';
 
 const decoder=new TextDecoder();
@@ -127,6 +128,15 @@ export async function buildingSamples(buffer,frame,draco,upAxis='Y',extract,onTr
     const features=Array.from({length:n},()=>[]),rtc=part.table.RTC_CENTER||[0,0,0],translation=identity();translation.splice(12,3,...rtc);
     const props=part.properties;
     const styles=facades&&features.map((_,i)=>facadeStyle(props.UUID?.[i]||props['gml:id']?.[i],props.EGID?.[i]||`${facades.url}:${partIndex}:${i}`));
+    // UUIDs identify every part of a building, even across tile revisions.
+    // For anonymous features use the same tile/frame/indices as the editor.
+    const settings=facades?.records?.size?styles.map((_,feature)=>{
+      const buildingId=props.UUID?.[feature]||props['gml:id']?.[feature];
+      const key=appearanceKey({buildingId,tile:facades.tile,part:partIndex,feature});
+      const parameters=facades.records.get(key);
+      if(parameters)facades.edited.add(key);
+      return parameters;
+    }):[];
     let layout,wallPrimitives=0;
     const axis=upAxis==='Z'?identity():[1,0,0,0,0,0,1,0,0,-1,0,0,0,0,0,1];
     const base=multiply(multiply(frame,translation),axis);
@@ -166,7 +176,7 @@ export async function buildingSamples(buffer,frame,draco,upAxis='Y',extract,onTr
         } finally {D.destroy(db);D.destroy(mesh);D.destroy(d);}
       } else {positions=accessor(p.attributes.POSITION);ids=accessor(p.attributes._BATCHID);indices=p.indices===undefined?Array.from({length:positions.length/3},(_,i)=>i):accessor(p.indices);}
       if(facades&&!roof){
-        layout=wallGrid(styles,positions,ids,indices,matrix,{churches:churches[partIndex]});
+        layout=wallGrid(styles,positions,ids,indices,matrix,{churches:churches[partIndex],settings});
         return;
       }
       if(onTriangle){
@@ -201,7 +211,7 @@ export async function buildingSamples(buffer,frame,draco,upAxis='Y',extract,onTr
     }
     async function visit(index,parent) {const node=gltf.nodes[index],m=multiply(parent,nodeMatrix(node));if(node.mesh!==undefined)for(const p of gltf.meshes[node.mesh].primitives)await primitive(p,m);for(const child of node.children||[])await visit(child,m);}
     for(const index of gltf.scenes[gltf.scene||0].nodes)await visit(index,base);
-    if(facades)facades.parts.push(layout??facadePixels(styles,0));
+    if(facades)facades.parts.push(layout??facadePixels(styles,0,churches[partIndex],settings));
     results.push(features);
   }
   return extract?geometry:results;

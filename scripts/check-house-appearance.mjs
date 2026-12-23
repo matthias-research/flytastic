@@ -7,7 +7,7 @@ import path from 'node:path';
 const port=process.env.TEST_PORT||'3058',base=`http://127.0.0.1:${port}`,directory=path.resolve('.local/house-appearance-browser-'+Date.now());
 await mkdir(directory,{recursive:true});let server,browser,logs='';
 try{
-  server=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:port,FLYTASTIC_TEXTURES:directory,FLYTASTIC_OWNER_KEY:'browser-test-key'},windowsHide:true,stdio:['ignore','pipe','pipe']});
+  server=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:port,FLYTASTIC_TEXTURES:directory},windowsHide:true,stdio:['ignore','pipe','pipe']});
   server.stdout.on('data',b=>logs+=b);server.stderr.on('data',b=>logs+=b);
   for(let i=0;i<80;i++){try{if((await fetch(base+'/api/models')).ok)break;}catch{}await new Promise(resolve=>setTimeout(resolve,100));}
   browser=await chromium.launch({channel:process.env.FLYTASTIC_TEST_BROWSER||'chrome',headless:true});
@@ -133,15 +133,11 @@ try{
   await page.screenshot({path:path.join(directory,'tall-windows.png')});
   await page.locator('#window-width').fill('65');await page.locator('#window-height').fill('60');await page.locator('#window-spacing').fill('4');await page.locator('#shutters').check();
   assert.equal(await page.evaluate(()=>window.houseWorkshop.state.dirty),false,'Restoring the saved width and height clears the dirty state');
-  await page.locator('#review summary').click();await page.fill('#owner-key','browser-test-key');await page.locator('#owner-access button').click();
-  await page.waitForFunction(()=>!document.getElementById('owner-review').hidden);await page.click('#publish');await page.waitForFunction(()=>window.houseWorkshop.state.record.finalized);
+  assert.equal(await page.locator('#review,#owner-access,#publish,#discard').count(),0);
   await page.click('#reset-all');await exitEditor('OK');await reopen();
-  await page.locator('#review summary').click();
   assert.equal(await page.locator('#windows').isChecked(),true,'Alles automatisch restores the default of showing windows');
-  await page.click('#inspect-approved');await page.waitForFunction(()=>window.houseWorkshop.state.record.slot==='rendered');assert.equal(await page.locator('#roof-color').isDisabled(),true);
-  assert.equal(await page.locator('#wall-eyedropper').isDisabled(),true);
-  await page.click('#inspect-draft');await ready();assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.appearance),{});
-  await page.click('#discard');await page.waitForFunction(()=>window.houseWorkshop.state.appearance.wallColor==='#e8dba3');
+  assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.appearance),{});
+  assert.equal(await page.locator('#wall-eyedropper').isEnabled(),true);
   await page.setViewportSize({width:390,height:844});await page.waitForTimeout(250);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await page.screenshot({path:path.join(directory,'mobile.png'),fullPage:true});
   for(const surface of ['roof','wall']){
@@ -161,7 +157,7 @@ try{
   assert.equal(await page.inputValue('#wall-color'),'#abcdef','A failed save keeps the preview open');
   assert.equal(await page.locator('#save').isEnabled(),true);
   await exitEditor('Cancel');
-  await reopen();assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.appearance),expected);
+  await reopen();assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.appearance),{});
   assert.equal(await page.evaluate(()=>window.houseWorkshop.state.views.error),'');assert.deepEqual(errors,[]);
-  console.log('House appearance browser checks passed: live shader, settings, save/reload, approval/discard, mobile layout, no legacy editor or UV preparation. Screenshots: '+directory);
+  console.log('House appearance browser checks passed: live shader, settings, save/reload, direct replacement and Cancel, mobile layout, no legacy editor or UV preparation. Screenshots: '+directory);
 }catch(e){console.error(logs);throw e;}finally{await browser?.close();server?.kill();}

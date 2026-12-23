@@ -4,8 +4,8 @@ import {buildingNoiseTexture,BUILDING_FINISH_GLSL,BUILDING_LIGHTING_GLSL,
 import {COVERAGE_GLSL,TREE_FINISH_GLSL,treeTextureDefine} from './tree-finish.js';
 import {DETAIL,TILE_DETAIL,detailNear,regionDistance} from './near-detail-policy.js';
 import {createDetailShaderWarmup} from './near-detail-shaders.js';
-import {createHouseOverrides} from './house-overrides.js';
-import {resolveHouseMembers,sourceMembers,sameHouseTile} from './house-source.js';
+import {applyFacades,refreshHouse,houseSelection} from './house-overrides.js';
+import {resolveHouseMembers,sourceMembers} from './house-source.js';
 
 function wallColor(C,value) {
   const color=C.Color.fromCssColorString(value);return new C.Cartesian3(color.red,color.green,color.blue);
@@ -70,7 +70,7 @@ export function createSceneryShader(C,kind,appearance,terrain,houseRecord,materi
         color=czm_srgbToLinear(surface);`:''}
         ${kind==='houses'?`bool roof=material.diffuse.r>material.diffuse.g*1.5;
         #ifdef HAS_SELECTED_FEATURE_ID
-        if(!roof)color=facadeColor(feature.id,length(fsInput.attributes.positionEC));
+        color=roof?houseRoof(feature.id,tint):facadeColor(feature.id,length(fsInput.attributes.positionEC));
         #else
         if(!roof)color=u_houseWalls;
         #endif`:''}
@@ -109,12 +109,11 @@ const leaves=content=>content.innerContents?.length?content.innerContents.flatMa
 
 // This adapter owns every request, worker, primitive, callback and Blob it adds.
 // It never changes Cesium prototypes or the global request scheduler.
-export function createNearDetail(C,viewer,{workerFactory=()=>new Worker(new URL('./near-detail-worker.js',import.meta.url),{type:'module',credentials:'same-origin'}),warmupFactory=createDetailShaderWarmup,terrain,excludeHouse,materialDetail=true}={}) {
+export function createNearDetail(C,viewer,{houseBatch,workerFactory=()=>new Worker(new URL('./near-detail-worker.js',import.meta.url),{type:'module',credentials:'same-origin'}),warmupFactory=createDetailShaderWarmup,terrain,excludeHouse,materialDetail=true}={}) {
   const entries=new Map(),failed=new Map();
   const appearance={lights:1,ambient:1,walls:'#e9e7e2'};
   let visible=true,cameraRadius=0;
   const warmup=warmupFactory(C,viewer);
-  const overrides=createHouseOverrides(C,viewer,record=>{const shader=createSceneryShader(C,'customHouse',appearance,terrain,record,materialDetail);shader.setUniform('u_layerOpacity',visible?1:0);shader.setUniform('u_cameraRadius',cameraRadius);return shader;},warmup,excludeHouse);
   let worker,disposed=false,active=false,selection=0,job=0,busy,center,lastNow=0,nextSelect=0,nextAdmission=0,cooldown=0;
   let selected=[],selecting=false,error='',completed=0,cached=0,failures=0,clearance,stage='waiting';
   let requestedGroupKey='',selectedGroupKey='',clipSignature='';
@@ -122,7 +121,7 @@ export function createNearDetail(C,viewer,{workerFactory=()=>new Worker(new URL(
     const clips=terrain.clips();
     if(clips.signature!==clipSignature) {
       clipSignature=clips.signature;
-      for(const entry of entries.values())for(const shader of [entry.shader,...(entry.customModels||[]).map(m=>m.shader)].filter(s=>s&&!s.isDestroyed())) {
+      for(const {shader} of entries.values())if(shader&&!shader.isDestroyed()){
         shader.setUniform('u_tileOrigin',clips.origin);shader.setUniform('u_tileEast',clips.east);shader.setUniform('u_tileNorth',clips.north);
         for(let i=0;i<TILE_DETAIL.maxGroups*4;i++)shader.setUniform(`u_tile${i}`,clips.rectangles[i]||emptyCell(C));
       }
@@ -131,7 +130,6 @@ export function createNearDetail(C,viewer,{workerFactory=()=>new Worker(new URL(
   }
   function drop(entry) {
     entry.dead=true;entry.removeLoad?.();entry.removeFailure?.();
-    overrides.drop(entry);
     for(const detach of entry.detachModels||[])detach();
     if(entry.tileset&&!entry.tileset.isDestroyed()){cancel(entry.tileset.root);viewer.scene.primitives.remove(entry.tileset);}
     if(entry.shader&&!entry.shader.isDestroyed())entry.shader.destroy();
@@ -152,6 +150,11 @@ export function createNearDetail(C,viewer,{workerFactory=()=>new Worker(new URL(
     worker.onerror=event=>{fail(event.message||'Near-ground worker unavailable');stop();cooldown=performance.now()+30000;};
     worker.onmessage=({data})=>{
       if(disposed)return;
+      if(data.type==='facades'){
+        const entry=busy?.id===data.id?busy:[...entries.values()].find(e=>e.id===data.id);
+        if(entry)applyFacades(entry,data);
+        return;
+      }
       if(data.type==='progress'){stage=data.stage;return;}
       if(data.type==='selection') {
         if(data.id!==selection)return;
@@ -168,7 +171,7 @@ export function createNearDetail(C,viewer,{workerFactory=()=>new Worker(new URL(
         if(data.error){fail(data.error);failed.set(entry.tile.url,performance.now()+30000);busy=undefined;return;}
         error='';if(data.cached)cached++;
         if(terrain)entry.canDraw=applyCellClips;
-        entry.customModels=[];entry.colors=data.colors;entry.facades=data.facades;entry.blob=URL.createObjectURL(new Blob([data.buffer],{type:'application/octet-stream'}));
+        entry.colors=data.colors;applyFacades(entry,data);entry.blob=URL.createObjectURL(new Blob([data.buffer],{type:'application/octet-stream'}));
         entries.set(entry.tile.url,entry);
         install(entry).catch(e=>{if(!entry.dead){fail(e.message);failed.set(entry.tile.url,performance.now()+30000);drop(entry);}}).finally(()=>{if(busy===entry)busy=undefined;});
       }
@@ -219,8 +222,8 @@ export function createNearDetail(C,viewer,{workerFactory=()=>new Worker(new URL(
     viewer.scene.primitives.add(tileset);
   }
   return {
-    setRadius(value){cameraRadius=Math.max(0,Number(value)||0);for(const entry of entries.values())for(const shader of [entry.shader,...(entry.customModels||[]).map(m=>m.shader)].filter(s=>s&&!s.isDestroyed()))shader.setUniform('u_cameraRadius',cameraRadius);},
-    setVisible(value){visible=Boolean(value);for(const entry of entries.values())for(const shader of [entry.shader,...(entry.customModels||[]).map(m=>m.shader)].filter(s=>s&&!s.isDestroyed()))shader.setUniform('u_layerOpacity',visible?1:0);},
+    setRadius(value){cameraRadius=Math.max(0,Number(value)||0);for(const {shader} of entries.values())if(shader&&!shader.isDestroyed())shader.setUniform('u_cameraRadius',cameraRadius);},
+    setVisible(value){visible=Boolean(value);for(const {shader} of entries.values())if(shader&&!shader.isDestroyed())shader.setUniform('u_layerOpacity',visible?1:0);},
     *houseParts(radius){
       if(!visible||!active)return;
       const {longitude,latitude}=viewer.camera.positionCartographic;
@@ -229,29 +232,32 @@ export function createNearDetail(C,viewer,{workerFactory=()=>new Worker(new URL(
         if(regionDistance(entry.tile.boundingVolume.region,longitude,latitude)<=radius)yield* entry.parts;
       }
     },
+    updateHouse(record){
+      const affected=new Set(entries.values());
+      if(busy)affected.add(busy);
+      refreshHouse(worker,affected,record);
+    },
     pickHouse(x,y) {
       const hit=viewer.scene.pick(new C.Cartesian2(x,y)),picked=hit?.id?.houseFeature??hit;
-      const customSource=picked?.id?.houseSource;
       for(const entry of entries.values())if(entry.tile.kind==='houses'&&entry.parts) {
-        const part=customSource&&sameHouseTile({tile:entry.tile},customSource)?customSource.part:entry.parts.indexOf(picked?.content);
-        const feature=customSource?customSource.feature:picked?.featureId;
+        const part=entry.parts.indexOf(picked?.content);
+        const feature=picked?.featureId;
         if(part>=0&&Number.isInteger(feature)) {
           entry.houseIdentities||=entry.parts.map(p=>Array.from({length:p.featuresLength},(_,i)=>{const f=p.getFeature(i);return f.getProperty('UUID')||f.getProperty('gml:id');}));
-          return {tile:entry.tile,...resolveHouseMembers(entry.houseIdentities,part,feature)};
+          return houseSelection(entry,resolveHouseMembers(entry.houseIdentities,part,feature));
         }
       }
-      return customSource;
     },
     setMaterialDetail(enabled){
       materialDetail=Boolean(enabled);
-      for(const entry of entries.values())if(entry.tile.kind==='houses')for(const shader of [entry.shader,...(entry.customModels||[]).map(m=>m.shader)].filter(s=>s&&!s.isDestroyed()))shader.setUniform('u_materialDetail',materialDetail?1:0);
+      for(const {tile,shader} of entries.values())if(tile.kind==='houses'&&shader&&!shader.isDestroyed())shader.setUniform('u_materialDetail',materialDetail?1:0);
     },
     setHouseAppearance(settings) {
       if(disposed)return;
       if(Number.isFinite(settings.lights))appearance.lights=Math.max(0,Math.min(3,settings.lights));
       if(Number.isFinite(settings.ambient))appearance.ambient=Math.max(0,Math.min(2,settings.ambient));
       if(/^#[0-9a-f]{6}$/i.test(settings.walls))appearance.walls=settings.walls;
-      for(const entry of entries.values())if(entry.tile.kind==='houses'&&entry.shader)for(const shader of [entry.shader,...entry.customModels.map(m=>m.shader)].filter(s=>!s.isDestroyed())) {
+      for(const {tile,shader} of entries.values())if(tile.kind==='houses'&&shader&&!shader.isDestroyed()) {
         shader.setUniform('u_houseLights',appearance.lights);
         shader.setUniform('u_houseAmbient',appearance.ambient);
         shader.setUniform('u_houseWalls',wallColor(C,appearance.walls));
@@ -284,7 +290,9 @@ export function createNearDetail(C,viewer,{workerFactory=()=>new Worker(new URL(
         if(entry.invalid||entry.created&&now-entry.created>10000&&!entry.parts){failed.set(entry.tile.url,now+30000);drop(entry);}
       }
       if(!busy&&(!terrain||selectedGroupKey===groupKey)&&now>=cooldown&&now>=nextAdmission&&![...entries.values()].some(e=>!e.parts||!e.ready||e.gpuPending?.size)) {
+        const housesReady=!houseBatch||houseBatch.install(worker);
         const tile=selected.find(t=>{
+          if(!housesReady&&t.kind==='houses')return false;
           if(entries.has(t.url)||failed.get(t.url)>now)return false;
           if(terrain)return true;
           if(regionDistance(t.boundingVolume.region,...position)>DETAIL.radius)return false;
@@ -310,20 +318,16 @@ export function createNearDetail(C,viewer,{workerFactory=()=>new Worker(new URL(
           if(excludeHouse&&!entry.excluded&&entry.tile.url===excludeHouse.tile.url&&JSON.stringify(entry.tile.frame)===JSON.stringify(excludeHouse.tile.frame)) {
             for(const member of sourceMembers(excludeHouse)){const part=entry.parts[member.part];if(part&&member.feature<part.featuresLength)part.getFeature(member.feature).color=new C.Color(1,1,1,0);}entry.excluded=true;
           }
-          if(entry.tile.kind==='houses'&&!entry.customStarted)overrides.attach(entry).catch(e=>console.warn(e));
           const allowed=entry.canDraw?.()!==false;
           if(allowed&&!entry.terrainReady)entry.born=now;
           entry.terrainReady=allowed;entry.shader.setUniform('u_age',allowed?(now-entry.born)/1000:0);
-          for(const owned of entry.customModels||[])if(!owned.shader.isDestroyed()) {
-            owned.shader.setUniform('u_ready',owned.ready?1:0);owned.shader.setUniform('u_age',allowed?(now-entry.born)/1000:0);
-          }
         }
       }
     },
     get status(){const terrainStatus=terrain?.status;return {enabled:true,active,mode:'flight',radius:cameraRadius||DETAIL.radius,clearance,residentTiles:entries.size,readyTiles:[...entries.values()].filter(e=>e.ready&&e.terrainReady&&!e.gpuPending?.size).length,
       houses:[...entries.values()].filter(e=>e.ready&&e.terrainReady&&!e.gpuPending?.size&&e.tile.kind==='houses').length,trees:[...entries.values()].filter(e=>e.ready&&e.terrainReady&&!e.gpuPending?.size&&e.tile.kind==='trees').length,
-      customHouses:[...entries.values()].reduce((n,e)=>n+(e.customModels||[]).filter(m=>m.ready).length,0),
+      customHouses:[...entries.values()].reduce((n,e)=>n+(e.ready?e.customHouses:0),0),
       selectedTiles:selected.length,preparing:Boolean(busy),stage,completed,cached,failures,error:error||terrainStatus?.error||'',shaders:warmup.status,houseAppearance:{...appearance},terrain:terrainStatus};},
-    dispose(){disposed=true;stop();warmup.dispose();overrides.dispose();},
+    dispose(){disposed=true;stop();warmup.dispose();},
   };
 }

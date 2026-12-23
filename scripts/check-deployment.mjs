@@ -17,6 +17,9 @@ for(const pack of catalog) {
 for(const [route,file]of [['/api/elevation','elev100.dat'],['/api/tree','elevtree.dat']])assert.equal(digest(Buffer.from(await(await get(route)).arrayBuffer())),digest(await readFile(new URL('../models/original/GEODAT/'+file,import.meta.url))));
 const index=await(await get('/api/house-appearance')).json();
 assert.ok(index.every(item=>item.appearance===true));
+const batch=await (await get('/api/house-appearance/batch')).json();
+assert.ok(batch.every(([key,params])=>key.startsWith('appearance:')&&params&&typeof params==='object'));
+assert.equal(batch.length,index.length);
 assert.equal((await fetch(base+'/api/house-textures')).status,410);
 console.log('Live HTTP checks passed for both models, original terrain and the appearance index.');
 await mkdir('.local/deployment-check',{recursive:true});

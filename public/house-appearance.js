@@ -1,6 +1,29 @@
 import {buildingUuid,sourceKey} from './house-source.js';
+import {CHURCH_WINDOW_HEIGHT,facadeStyle,generatedWindowWidth} from './building-appearance.js';
 
 export const appearanceKey=source=>`appearance:${buildingUuid(source.buildingId)||sourceKey(source)}`;
+export async function appearanceId(source){
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(appearanceKey(source)));
+  return Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('');
+}
+
+// Resolve automatic values using the source building's seed, including
+// older edits that stored a width multiplier instead of a percentage.
+export function resolvedAppearance(source,triangles,style,appearance={}){
+  const hex=rgb=>'#'+Array.from(rgb,v=>Math.round(v).toString(16).padStart(2,'0')).join('');
+  const roof=triangles.find(t=>t.roofColor)?.roofColor;
+  const defaults=style||facadeStyle(source.buildingId,`${source.tile.url}:${source.part}:${source.feature}`);
+  const seed=defaults[3],church=triangles.some(t=>t.churchType==='church');
+  const {windowWidth,...settings}=appearance;
+  return {
+    roofColor:roof?hex(roof):'#827468',wallColor:hex(defaults.slice(0,3)),
+    windowWidthRatio:generatedWindowWidth(seed,windowWidth),
+    windowSpacing:2.45+(seed%5)*0.14,
+    windowHeightRatio:church?CHURCH_WINDOW_HEIGHT:(0.226+0.045*((seed/255*13)%1))*2,
+    ...settings,
+  };
+}
+
 export function validateAppearance(value) {
   if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Invalid house appearance.');
   const result={};
