@@ -79,15 +79,25 @@ save the settings immediately. The clipboard stays in the current browser tab
 for repeated pastes. It includes the source house's generated colors and window
 dimensions when those controls are automatic. Each target keeps its own geometry.
 
-Each house has one set of saved settings. Each save immediately replaces the
-previous settings for everyone. If someone else saved changes while you were
-editing, reload the house before saving again. A revision number detects this
-conflict without storing earlier settings.
+Every saved edit is visible immediately. Each house also has a private backup.
+Both start with the normal aerial roof colors and procedural facade settings,
+represented by empty overrides. On the first upgrade the existing visible
+settings become trusted backups. Future saves and pastes change only the current
+settings. Restoring the same settings as the backup clears the review flag.
 
-The editor and viewer use `/api/house-appearance`. On first use the store
-keeps the settings previously shown in the viewer for each edited house,
-removes any separate approval copy and updates `appearances.json`. It leaves
-archived photo and paint records alone. Local settings live in
+Open **Ansicht → Hausänderungen prüfen** and enter the owner key. The local
+server reads `FLYTASTIC_OWNER_KEY` or the `owner-key` file in the house data
+directory. The hosted app uses `OWNER_KEY`. The owner session lasts eight hours.
+**Geänderte Häuser hervorheben** marks changed houses in orange. Select a house
+to see its actual colors. **Vergleichen** previews the backup for this viewer,
+**Akzeptieren** replaces the backup with the current settings and **Ablehnen**
+restores the backup for everyone. **Aktualisieren** loads other contributors'
+recent changes. A revision check prevents overwriting or reviewing a newer
+edit by accident.
+
+The editor and viewer use `/api/house-appearance`. The public batch contains
+only current settings. Private backups are fetched individually on comparison.
+The store ignores archived photo and paint records. Local settings live in
 `.local/house-textures/` unless you set `FLYTASTIC_TEXTURES`.
 The old `/api/house-textures` routes return HTTP 410, including direct links
 to photos and painted images.
@@ -617,21 +627,32 @@ npm run deploy
 
 `npm run deploy` builds and publishes the app and vendor assets. It preserves
 saved settings. Deployments are manual; a Git push does not
-publish. `npm run deploy:preview` runs the Cloudflare runtime locally; create an
-ignored `.dev.vars` with a test-only `SESSION_SECRET` value before
-using the editor locally. Preview storage is separate from production.
+publish. Before deploying, the predeploy script checks for `SESSION_SECRET`
+and `OWNER_KEY`. When both Turnstile keys are missing it creates or reuses
+the managed **Flytastic house edits** widget for the configured public hostname
+and sets `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET` using Wrangler. This
+requires permission to manage Turnstile widgets and Worker secrets. Existing
+key pairs are preserved. Only the site key is sent to guest browsers.
+
+`npm run deploy:preview` runs the Cloudflare runtime locally. Set test-only
+`SESSION_SECRET` and `OWNER_KEY` in an ignored `.dev.vars` file and sign in
+as owner to edit in this isolated preview. `npm start` runs the loopback
+development server without Turnstile.
 
 The Worker serves static assets and the original landscape API. Original imagery
 archives live as 32 MiB R2 chunks and are decoded on demand. House settings
 use the existing SQLite-backed Durable Object. The house editor
 does not access R2. Guest sessions use signed, secure, HTTP-only cookies.
-House saves and pastes have no hourly quota per session or IP address.
+Guest saves and pastes require a fresh server-verified Turnstile token on the
+hosted site. The server allows ten changed saves per rolling minute per IP
+and per guest session. No hourly quota applies. Review decisions do not count.
 The current shared appearance index is intended for the initial deployment.
 Nationwide contribution volume will require geographic partitioning.
 
 Initial provisioning used `scripts/configure-cloudflare-secrets.mjs` and
 `scripts/upload-cloudflare-data.mjs` for the landscape data. Running secret
-configuration again rotates the session-signing secret. Ordinary deployments
+configuration again rotates the session-signing secret. Set the private owner
+key separately with `wrangler secret put OWNER_KEY`. Ordinary deployments
 do not require either script. Local files are excluded from app builds.
 
 `node scripts/check-deployment.mjs` checks the live viewers, landscape data,

@@ -68,7 +68,7 @@ export function createRenderer({canvas,host,credits}) {
   let C,viewer,loading=0,lastGlCheck=0,glError=0,renderError='',providerErrors=0;
   let groundSampler,surfaceProvider,base,flattened;
   let snowMaterial,osm,houseNumbers,labelVisibility,walkLabels;
-  let houseBatch,detail,viewDetail,viewShown=false,flightControlled=false,detailEnabled=false,detailGeneration=0,detailError='',disposed=false;
+  let houseBatch,highlighted,detail,viewDetail,viewShown=false,flightControlled=false,detailEnabled=false,detailGeneration=0,detailError='',disposed=false;
   let detailSurface=false,detailTerrain;
   let flightRadius=800,treeRadius=100;
   let houseAppearance={lights:1,ambient:1,walls:'#e9e7e2'};
@@ -189,6 +189,7 @@ export function createRenderer({canvas,host,credits}) {
       detailError='';applyTerrain();
       if(!enabled)return;
       houseBatch??=createHouseBatch();
+      houseBatch.highlighted=highlighted;
       Promise.all([import('../near-detail.js'),detailSurface?import('../tile-detail-terrain.js'):null,import('../view-detail.js')]).then(([module,surfaceModule,viewModule])=>{
         if(!disposed&&detailEnabled&&generation===detailGeneration){
           if(surfaceModule){detailTerrain=surfaceModule.createTileDetailTerrain(C,viewer,base,surfaceProvider);applyTerrain();}
@@ -217,8 +218,12 @@ export function createRenderer({canvas,host,credits}) {
         for(let i=0;i<3;i++){const p=t.points[i],q=t.points[(i+1)%3],k=[key(p),key(q)].sort().join('|');const edge=edges.get(k);if(edge)edge.normals.push(n);else edges.set(k,{p,q,normals:[n]});}}
       let i=0;for(const edge of edges.values())if(edge.normals.length===1||edge.normals.some(n=>Math.abs(C.Cartesian3.dot(n,edge.normals[0]))<.99))viewer.entities.add({id:`selected-house:${i++}`,polyline:{positions:[edge.p,edge.q].map(p=>new C.Cartesian3(...p)),width:4,material:C.Color.YELLOW,arcType:C.ArcType.NONE}});
     },
+    highlightChanges(keys){
+      highlighted=keys;
+      if(houseBatch)houseBatch.highlighted=keys;
+    },
     updateHouse(record){
-      houseBatch?.update(record);
+      if(!houseBatch?.update(record))return;
       for(const layer of [detail,viewDetail])layer?.updateHouse(record);
     },
     pickHouse(x,y){return viewShown?viewDetail?.pickHouse(x,y):detail?.pickHouse(x,y);},

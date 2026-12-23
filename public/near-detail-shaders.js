@@ -1,3 +1,4 @@
+import {FEATURE_TEXELS} from './building-appearance.js';
 // Adapter pinned to Cesium 1.146.0. Hold only our models' draw commands while
 // KHR_parallel_shader_compile warms their exact shader variants. No prototypes,
 // global GL methods, terrain commands or global shader-cache hooks are changed.
@@ -9,7 +10,7 @@ export function createDetailShaderWarmup(C,viewer) {
   // The worker may finish after shader warmup, so resolve the texture lazily.
   function facadeBinding(entry,part){
     if(part===undefined||entry.tile.kind!=='houses')return;
-    let texture;
+    let texture,markers,highlighted;
     function getTexture(){
       return texture??viewer.scene.context.defaultTexture;
     }
@@ -17,11 +18,28 @@ export function createDetailShaderWarmup(C,viewer) {
       bind(commands,start){
         const data=entry.facades?.[part];
         if(data){
+          // Keep just the wall/flag texel for each edited feature. Review
+          // mode changes a single bit, without decoding the geometry again.
+          highlighted=entry.highlighted;
+          markers=data.editedFeatures?.map(([feature,key])=>{
+            const index=feature*FEATURE_TEXELS+1,offset=index*4;
+            if(highlighted?.has(key))data.pixels[offset+3]|=16;
+            return {key,xOffset:index%data.width,yOffset:Math.floor(index/data.width),pixel:data.pixels.slice(offset,offset+4)};
+          });
           texture?.destroy();
           texture=new C.Texture({context:viewer.scene.context,flipY:false,
             source:{width:data.width,height:data.height,arrayBufferView:data.pixels},
             sampler:new C.Sampler({minificationFilter:C.TextureMinificationFilter.NEAREST,magnificationFilter:C.TextureMagnificationFilter.NEAREST})});
           entry.facades[part]=undefined;
+        }
+        if(markers&&highlighted!==entry.highlighted){
+          highlighted=entry.highlighted;
+          for(const {key,xOffset,yOffset,pixel} of markers){
+            const show=Boolean(highlighted?.has(key));
+            if(Boolean(pixel[3]&16)===show)continue;
+            pixel[3]^=16;
+            texture.copyFrom({source:{width:1,height:1,arrayBufferView:pixel},xOffset,yOffset});
+          }
         }
         for(let i=start;i<commands.length;i++){
           const uniforms=commands[i].uniformMap;

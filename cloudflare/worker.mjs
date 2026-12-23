@@ -1,5 +1,7 @@
 import {DurableObject} from 'cloudflare:workers';
 import {createHouseStoreCore} from '../lib/house-store-core.mjs';
+import {verifyTurnstile} from './turnstile.mjs';
+import {createHouseLimits} from '../lib/house-limits.mjs';
 import {createCloudStorage} from './storage.mjs';
 import {callHouseStore} from './http-adapter.mjs';
 import {issueToken,readToken,cookie,guestCookie} from './identity.mjs';
@@ -13,13 +15,24 @@ export class TextureStore extends DurableObject {
     super(ctx,env);this.ctx=ctx;this.env=env;
     this.handler=createHouseStoreCore('/textures',{
       storage:createCloudStorage(ctx.storage),
-      publicOrigin:env.PUBLIC_ORIGIN,
+      publicOrigin:env.PUBLIC_ORIGIN,hosted:true,ownerKey:env.OWNER_KEY,sessionSecret:env.SESSION_SECRET,
+      limits:createHouseLimits({
+        get:key=>ctx.storage.get(key),
+        async put(key,times){
+          await ctx.storage.put(key,times);
+          if(!await ctx.storage.getAlarm())await ctx.storage.setAlarm(Date.now()+900000);
+        },
+      }),
     });
   }
-  // An alarm scheduled by the previous release may still fire once.
-  async alarm() {
-    const counters=await this.ctx.storage.list({prefix:'rate:'});
-    for(const key of counters.keys())await this.ctx.storage.delete(key);
+  async alarm(){
+    const entries=await this.ctx.storage.list({prefix:'limit:'});
+    let remaining=false;
+    for(const [key,times] of entries){
+      if(times.at(-1)<=Date.now()-900000)await this.ctx.storage.delete(key);
+      else remaining=true;
+    }
+    if(remaining)await this.ctx.storage.setAlarm(Date.now()+900000);
   }
   async fetch(request) {
     const url=new URL(request.url),route=url.pathname.slice('/api/house-appearance'.length);
@@ -32,7 +45,11 @@ export class TextureStore extends DurableObject {
       if(!guest)return json({error:'Reload the editor to renew your contribution session.'},401);
       if(Number(request.headers.get('content-length')||0)>64*1024)return json({error:'Save exceeds 64 KiB.'},413);
     }
-    const response=await callHouseStore(this.handler,request);
+    const ip=request.headers.get('x-flytastic-ip')||'unknown';
+    const response=await callHouseStore(this.handler,request,{
+      ip,guest:guest?.id,siteKey:this.env.TURNSTILE_SITE_KEY,
+      verify:()=>verifyTurnstile(this.env,request.headers.get('x-turnstile-token'),ip),
+    });
     if(route==='/session'&&request.method==='GET'&&!guest)response.headers.append('Set-Cookie',cookie(guestCookie,issueToken('guest',secret,2592000),2592000));
     return response;
   }
@@ -44,7 +61,9 @@ export default {
     try {
       if(pathname==='/api/house-textures'||pathname.startsWith('/api/house-textures/'))return json({error:'Photo and texture editing has been retired.'},410);
       if(pathname==='/api/house-appearance'||pathname.startsWith('/api/house-appearance/')) {
-        return env.TEXTURES.getByName('main').fetch(request);
+        const headers=new Headers(request.headers);
+        headers.set('x-flytastic-ip',request.headers.get('cf-connecting-ip')||'unknown');
+        return env.TEXTURES.getByName('main').fetch(new Request(request,{headers}));
       }
       if(pathname.startsWith('/api/')) {
         if(!['GET','HEAD'].includes(request.method))return new Response('Method not allowed',{status:405});

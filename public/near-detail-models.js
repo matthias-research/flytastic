@@ -130,11 +130,12 @@ export async function buildingSamples(buffer,frame,draco,upAxis='Y',extract,onTr
     const styles=facades&&features.map((_,i)=>facadeStyle(props.UUID?.[i]||props['gml:id']?.[i],props.EGID?.[i]||`${facades.url}:${partIndex}:${i}`));
     // UUIDs identify every part of a building, even across tile revisions.
     // For anonymous features use the same tile/frame/indices as the editor.
+    const editedFeatures=[];
     const settings=facades?.records?.size?styles.map((_,feature)=>{
       const buildingId=props.UUID?.[feature]||props['gml:id']?.[feature];
       const key=appearanceKey({buildingId,tile:facades.tile,part:partIndex,feature});
       const parameters=facades.records.get(key);
-      if(parameters)facades.edited.add(key);
+      if(parameters){facades.edited.add(key);editedFeatures.push([feature,key]);}
       return parameters;
     }):[];
     let layout,wallPrimitives=0;
@@ -211,7 +212,11 @@ export async function buildingSamples(buffer,frame,draco,upAxis='Y',extract,onTr
     }
     async function visit(index,parent) {const node=gltf.nodes[index],m=multiply(parent,nodeMatrix(node));if(node.mesh!==undefined)for(const p of gltf.meshes[node.mesh].primitives)await primitive(p,m);for(const child of node.children||[])await visit(child,m);}
     for(const index of gltf.scenes[gltf.scene||0].nodes)await visit(index,base);
-    if(facades)facades.parts.push(layout??facadePixels(styles,0,churches[partIndex],settings));
+    if(facades){
+      const map=layout??facadePixels(styles,0,churches[partIndex],settings);
+      if(editedFeatures.length)map.editedFeatures=editedFeatures;
+      facades.parts.push(map);
+    }
     results.push(features);
   }
   return extract?geometry:results;

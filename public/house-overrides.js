@@ -38,7 +38,12 @@ export function createHouseBatch(){
       }
       return true;
     },
-    update(record){records.set(appearanceKey(record.source),record.appearance);},
+    update(record){
+      const key=appearanceKey(record.source);
+      if(JSON.stringify(records.get(key))===JSON.stringify(record.appearance))return false;
+      records.set(key,record.appearance);
+      return true;
+    },
   };
 }
 

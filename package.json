@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build-cloudflare.mjs",
+    "predeploy": "node scripts/ensure-turnstile.mjs",
     "deploy": "wrangler deploy",
     "deploy:preview": "wrangler dev",
     "test:cloudflare": "node scripts/check-cloudflare.mjs",

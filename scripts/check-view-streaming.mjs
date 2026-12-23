@@ -9,7 +9,7 @@ import {cameraHash} from '../public/camera-state.js';
 const port=process.env.TEST_PORT||'3051',base=`http://127.0.0.1:${port}`,directory=path.resolve('.local/view-streaming-'+Date.now());
 await mkdir(directory,{recursive:true});let server,browser,logs='';const errors=[],consoleErrors=[];
 try{
-  server=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:port,FLYTASTIC_TEXTURES:path.join(directory,'houses')},windowsHide:true,stdio:['ignore','pipe','pipe']});
+  server=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:port,FLYTASTIC_OWNER_KEY:'test-review',FLYTASTIC_TEXTURES:path.join(directory,'houses')},windowsHide:true,stdio:['ignore','pipe','pipe']});
   server.stdout.on('data',b=>logs+=b);server.stderr.on('data',b=>logs+=b);
   for(let i=0;i<80;i++){try{if((await fetch(base+'/api/models')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));}
   browser=await chromium.launch({channel:'chrome',headless:true});const page=await browser.newPage({viewport:{width:1440,height:960}});
@@ -96,6 +96,26 @@ try{
   await page.waitForFunction(()=>window.flytastic.nearDetail.customHouses>=2,null,{timeout:60000});
   assert.equal(await page.evaluate(()=>window.flytastic.nearDetail.error),'');
   console.log('Pasted generated settings appeared in the viewer without a reload.');
+  await page.click('#house-dismiss');
+  await page.click('#view-menu');await page.click('#review-menu summary');
+  await page.fill('#review-key','test-review');await page.click('#review-login button');
+  await page.getByText('2 Häuser zur Prüfung').waitFor();
+  await page.click('#view-menu');
+  const clip={x:to.x-120,y:to.y-120,width:240,height:240};
+  const snapshot=async name=>{
+    await page.waitForTimeout(400);
+    return page.screenshot({clip,path:path.join(directory,name+'.png')});
+  };
+  const orange=await snapshot('highlighted');
+  await page.click('#view-menu');await page.uncheck('#highlight-changes');await page.click('#view-menu');
+  const normal=await snapshot('normal');
+  assert.ok(!orange.equals(normal),'The highlight changes the rendered house');
+  assert.equal(await page.evaluate(()=>window.flytastic.glError),0);
+  await page.mouse.click(to.x,to.y);await page.click('#compare-house');
+  await page.getByText('Sicherung · Vorschau').waitFor();
+  await page.click('#reject-house');await page.getByText('Sicherung wiederhergestellt.').waitFor();
+  assert.deepEqual((await (await fetch(base+'/api/house-appearance/'+to.id)).json()).appearance,{});
+  console.log('Review toggles and backup restore passed on real streamed buildings.');
   await page.goto(base+'/?model=swisstopo&detail=1&detailSurface=1&flattened=0'+cameraHash(pose));
   await page.waitForFunction(()=>window.flytastic?.nearDetail?.visible&&window.flytastic.nearDetail.houses>0,null,{timeout:90000});
   assert.equal(await page.evaluate(()=>window.flytastic.effectiveFlattened),true,'View mode bypasses the local complete-cell terrain gate');

@@ -1,3 +1,5 @@
+import {configureHouseReview} from './house-review.js';
+import {houseRequest} from './house-contributions.js';
 import { readCamera, cameraHash, cameraInBounds } from './camera-state.js';
 import { FlightController, clamp, MIN_PITCH, MAX_PITCH, isWalkHeight, heightAtPosition, heightPosition } from './flight.js';
 import {createWalkSurface} from './walk-surface.js';
@@ -149,7 +151,8 @@ $('house-card').addEventListener('click',e=>{
   if(e.detail!==0&&!houseCardPress){e.preventDefault();e.stopImmediatePropagation();}
   houseCardPress=false;
 },{capture:true});
-const closeHouse=()=>{selectedHouse=null;$('house-card').hidden=true;renderer?.highlightHouse?.(null);};
+const review=configureHouseReview(()=>renderer,()=>selectedHouse,houseActions);
+const closeHouse=()=>{selectedHouse=null;review.reset();$('house-card').hidden=true;renderer?.highlightHouse?.(null);};
 $('house-dismiss').onclick=closeHouse;
 $('flight-controls-toggle').onclick=()=>{
   const collapsed=$('flight-controls').classList.toggle('collapsed');
@@ -176,13 +179,15 @@ $('locate').onclick=()=>{
     catch(e){notice=e.message;noticeUntil=performance.now()+7000;}finally{$('locate').disabled=false;}
   },()=>{$('locate').disabled=false;notice='Standort nicht verfügbar. Bitte Standortfreigabe und HTTPS prüfen.';noticeUntil=performance.now()+8000;},{enableHighAccuracy:true,timeout:15000,maximumAge:30000});
 };
-const clipboardKey='flytastic:house-appearance',houseApi='/api/house-appearance';
+const clipboardKey='flytastic:house-appearance';
 let houseClipboard,copying=false;
 try{houseClipboard=validateAppearance(JSON.parse(sessionStorage.getItem(clipboardKey)));}catch{}
 function houseActions(){
-  $('copy-house').disabled=copying||Boolean(selectedHouse?.busy);
-  $('paste-house').disabled=copying||!houseClipboard||Boolean(selectedHouse?.busy);
-  $('customize-house').disabled=Boolean(selectedHouse?.busy);
+  const busy=Boolean(selectedHouse?.busy),disabled=busy||review.comparing;
+  $('copy-house').disabled=copying||disabled;
+  $('paste-house').disabled=copying||!houseClipboard||disabled;
+  $('customize-house').disabled=disabled;
+  review.setBusy(busy);
 }
 async function transferHouse(paste){
   const selection=selectedHouse;
@@ -194,10 +199,8 @@ async function transferHouse(paste){
   selection.busy=true;selection.action=true;houseActions();
   status(paste?'Einstellungen werden eingefügt …':'Einstellungen werden kopiert …');
   try{
-    const id=await appearanceId(source),url=houseApi+'/'+id;
-    const [response,session]=await Promise.all([fetch(url),paste&&fetch(houseApi+'/session')]);
-    if(!response.ok||paste&&!session.ok)throw Error();
-    const record=await response.json();
+    const url='/'+await appearanceId(source);
+    const record=await houseRequest(url);
     if(!paste){
       const result=await selection.geometry;
       houseClipboard=resolvedAppearance(source,result.triangles,selection.style,record?.appearance);
@@ -205,14 +208,13 @@ async function transferHouse(paste){
       status('Einstellungen kopiert.');
       return;
     }
-    const saved=await fetch(url+'/save',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({source,appearance:settings,baseRevision:record?.revision??0})});
-    if(saved.status===409)return status('Haus wurde inzwischen geändert. Bitte erneut prüfen.');
-    if(!saved.ok)throw Error();
-    const next=await saved.json();
-    renderer?.updateHouse?.(next);
+    const next=await houseRequest(url+'/save',{source,appearance:settings,baseRevision:record?.revision??0});
+    renderer?.updateHouse?.({...next,source});
+    review.saved();
     status('Eingefügt und gespeichert.');
-  }catch{
+  }catch(e){
+    if(e.status===409)return status('Haus wurde inzwischen geändert. Bitte erneut prüfen.');
+    if(e.status||e.message.includes('Sicherheitsprüfung'))return status(e.message);
     status(paste?'Einfügen fehlgeschlagen. Bitte erneut versuchen.':'Kopieren fehlgeschlagen. Bitte erneut versuchen.');
   }finally{
     if(!paste)copying=false;
@@ -238,7 +240,7 @@ surface.addEventListener('pointerup',e=>{
   const selection=selectedHouse={source:building,style:source.style,view:renderer.editorView?.(e.clientX-r.left,e.clientY-r.top)};
   $('house-card').hidden=false;$('house-identity').textContent=source.buildingId?`Gebäude ${source.buildingId}`:'Gebäude ausgewählt';
   $('house-geometry').textContent='Geometrie wird geladen …';
-  houseActions();
+  review.select();houseActions();
   selection.geometry=import('./house-building.js').then(m=>m.extractBuilding({...building,roofs:source.roofs}));
   selection.geometry.then(result=>{
     if(selection!==selectedHouse)return;
@@ -435,7 +437,7 @@ async function boot() {
   renderer=module.createRenderer({canvas:$('scene'),host:$('cesium-scene'),credits:$('renderer-credits')});await renderer.init({model,flattened});
   updateHouseAppearance();
   if(modelId==='swisstopo'){
-    renderer.setAmbientOcclusion(ambientOcclusion);renderer.setMaterialDetail(materialDetail);
+    review.init();renderer.setAmbientOcclusion(ambientOcclusion);renderer.setMaterialDetail(materialDetail);
     renderer.setFlightRadius(flightRadius);$('flight-radius').disabled=false;
     renderer.setTreeRadius(treeRadius);treeSlider.disabled=params.get('treeDetail')==='0';
     $('ambient-occlusion').disabled=!renderer.ambientOcclusion.supported;

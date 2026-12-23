@@ -27,6 +27,22 @@ test('appearance identity follows the building UUID across source revisions',()=
   for(const windows of ['false',0,null])assert.throws(()=>validateAppearance({windows}));
 });
 
+test('hosted guest writes require verification before updating only the public parameters',async()=>{
+  const directory=await mkdtemp(path.resolve('.local/appearance-test-'));
+  const store=createHouseStore(directory,{hosted:true,ownerKey:'test-review'});
+  const save=(verify,appearance=settings,revision=0)=>callHouseStore(store,new Request('https://example.org/api/house-appearance/'+id+'/save',{
+    method:'POST',headers:{'Content-Type':'application/json','X-Turnstile-Token':'test'},
+    body:JSON.stringify({source:{...source,backup:{},type:'ignored'},appearance,baseRevision:revision}),
+  }),{guest:'guest',ip:'192.0.2.7',verify});
+  for(let i=0;i<11;i++)assert.equal((await save(async()=>false)).status,403);
+  const current={id,source,revision:1,appearance:settings};
+  assert.deepEqual(await (await save(async()=>true)).json(),current);
+  assert.deepEqual(await (await save(async()=>true,settings,1)).json(),current,'An unchanged save keeps its revision');
+  const results=await Promise.all([true,false].map(windows=>save(async()=>true,{windows},1)));
+  assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+  assert.deepEqual(JSON.parse(await readFile(path.join(directory,id+'.json'),'utf8')).backup,{});
+});
+
 test('copy resolves generated colors and windows while keeping explicit settings',()=>{
   const triangles=[{roofColor:null,churchType:'church'},{roofColor:[160,110,36]}];
   const style=[238,232,225,0];
@@ -64,7 +80,7 @@ test('startup retains existing appearance settings without opening or modifying 
   assert.equal(await readFile(path.join(directory,legacy+'.json'),'utf8'),'Archived, not a JSON document');
 });
 
-test('upgrade keeps the visible settings, drops the approved fallback and preserves the concurrency token',async()=>{
+test('upgrade protects the previously visible settings and preserves the concurrency token',async()=>{
   await mkdir('.local',{recursive:true});
   const directory=await mkdtemp(path.resolve('.local/appearance-test-'));
   const index=path.join(directory,'appearances.json'),file=path.join(directory,id+'.json');
@@ -75,23 +91,23 @@ test('upgrade keeps the visible settings, drops the approved fallback and preser
   const get=async()=>callHouseStore(createHouseStore(directory),new Request('http://localhost/api/house-appearance/'+id));
   const expected={id,source,revision:4,appearance:settings};
   assert.deepEqual(await (await get()).json(),expected);
-  assert.deepEqual(JSON.parse(await readFile(file,'utf8')),expected);
-  assert.deepEqual(JSON.parse(await readFile(index,'utf8')),{[id]:{id,source,revision:4,appearance:true,settings}});
+  assert.deepEqual(JSON.parse(await readFile(file,'utf8')),{...expected,backup:settings});
+  assert.deepEqual(JSON.parse(await readFile(index,'utf8')),{[id]:{id,source,revision:4,appearance:true,settings,modified:false}});
   // An interrupted upgrade may have written the house but not yet updated the index.
   await writeFile(index,previousIndex);
   assert.deepEqual(await (await get()).json(),expected);
-  assert.deepEqual(JSON.parse(await readFile(index,'utf8')),{[id]:{id,source,revision:4,appearance:true,settings}});
+  assert.deepEqual(JSON.parse(await readFile(index,'utf8')),{[id]:{id,source,revision:4,appearance:true,settings,modified:false}});
 });
 
-for(const cloud of [false,true])test(`saving replaces the only stored appearance (${cloud?'cloud':'disk'})`,async()=>{
+for(const cloud of [false,true])test(`saving replaces current settings and protects the backup (${cloud?'cloud':'disk'})`,async()=>{
   await mkdir('.local',{recursive:true});const directory=await mkdtemp(path.resolve('.local/appearance-test-'));
   const files=new Map();
   const storage=cloud?createCloudStorage({get:async k=>files.get(k),put:async(k,v)=>files.set(k,v),delete:async k=>files.delete(k)}):undefined;
-  const start=()=>createHouseStore(cloud?'/textures':directory,storage?{storage}:{});
+  const start=()=>createHouseStore(cloud?'/textures':directory,{...(storage?{storage}:{}),ownerKey:'review-test'});
   let handler=start();
-  async function send(route='',data){
-    const response=await callHouseStore(handler,new Request('http://localhost/api/house-appearance'+route,{...(data===undefined?{}:{method:'POST',body:JSON.stringify(data)}),headers:{...(data===undefined?{}:{'Content-Type':'application/json'})}}));
-    return {status:response.status,body:await response.json()};
+  async function send(route='',data,cookie=''){
+    const response=await callHouseStore(handler,new Request('http://localhost/api/house-appearance'+route,{...(data===undefined?{}:{method:'POST',body:JSON.stringify(data)}),headers:{Cookie:cookie,...(data===undefined?{}:{'Content-Type':'application/json'})}}));
+    return {status:response.status,body:await response.json(),cookie:response.headers.get('set-cookie')?.split(';')[0]};
   }
   for(const [route,data] of [['/prepare',{source}],['/photos',{source,image:'x'}],[`/${id}/layout`,{source}],[`/${id}/save`,{source,colors:{},baseRevision:0}]])assert.equal((await send(route,data)).status,410);
   for(const appearance of [null,[],{windowWidth:9},{unknown:true}])assert.equal((await send(`/${id}/save`,{source,baseRevision:0,appearance})).status,400);
@@ -99,8 +115,8 @@ for(const cloud of [false,true])test(`saving replaces the only stored appearance
   let saved=await send(`/${id}/save`,{source,baseRevision:0,appearance:settings});assert.equal(saved.status,200);assert.equal(saved.body.house,undefined);assert.equal(saved.body.atlas,undefined);
   assert.deepEqual(saved.body.appearance,settings);assert.equal((await send()).body[0].appearance,true);
   assert.equal((await send(`/${id}/save`,{source,baseRevision:0,appearance:{}})).status,409);
-  for(const route of ['/owner/login',`/${id}/publish`,`/${id}/discard`])assert.equal((await send(route,{})).status,404);
-  for(const route of ['/reviews',`/${id}/history`])assert.equal((await send(route)).status,404);
+  for(const route of [`/${id}/publish`,`/${id}/discard`])assert.equal((await send(route,{})).status,404);
+  for(const route of [`/${id}/history`])assert.equal((await send(route)).status,404);
   const next={id,source,revision:2,appearance:{wallColor:'#225588'}};
   saved=await send(`/${id}/save`,{source,baseRevision:1,appearance:next.appearance});
   assert.deepEqual(saved.body,next);
@@ -108,10 +124,37 @@ for(const cloud of [false,true])test(`saving replaces the only stored appearance
   assert.deepEqual((await send('/batch')).body,[[appearanceKey(source),next.appearance]]);
   assert.deepEqual((await send(`/${id}`)).body,next);
   const raw=cloud?files.get('file:'+id+'.json'):await readFile(path.join(directory,id+'.json'),'utf8');
-  assert.deepEqual(JSON.parse(raw),next,'The previous settings are no longer stored');
+  assert.deepEqual(JSON.parse(raw),{...next,backup:{}},'Untouched buildings start from automatic settings');
   handler=start();
   assert.deepEqual((await send(`/${id}`)).body,next);
   assert.equal((await send(`/${id}/save`,{source,baseRevision:1,appearance:settings})).status,409);
   assert.deepEqual((await send(`/${id}/save`,{source,baseRevision:2,appearance:{}})).body.appearance,{});
+  const login=async()=>(await send('/owner/login',{key:'review-test'})).cookie;
+  const admin=await login();
+  assert.ok(admin);
+  assert.equal((await send('/reviews')).status,403);
+  assert.deepEqual((await send('/reviews',undefined,admin)).body,[],'Restoring defaults clears the change');
+  const changed=await send(`/${id}/save`,{source,baseRevision:3,appearance:settings});
+  assert.equal(changed.body.revision,4);
+  assert.equal((await send(`/${id}/accept`,{baseRevision:4})).status,403);
+  assert.equal((await send(`/${id}/reject`,{baseRevision:4})).status,403);
+  assert.equal((await send(`/${id}/backup`)).status,403);
+  assert.deepEqual((await send(`/${id}/backup`,undefined,admin)).body.appearance,{});
+  assert.equal((await send(`/${id}/accept`,{baseRevision:4},admin)).status,200);
+  assert.deepEqual((await send('/reviews',undefined,admin)).body,[]);
+  await send(`/${id}/save`,{source,baseRevision:5,appearance:next.appearance});
+  handler=start();
+  const again=await login();
+  assert.deepEqual((await send('/reviews',undefined,again)).body,[{...next,revision:6}]);
+  assert.deepEqual((await send(`/${id}/backup`,undefined,again)).body.appearance,settings);
+  for(const route of ['', '/batch','/'+id,'/'+id+'?slot=backup']){
+    const json=JSON.stringify((await send(route)).body);
+    assert.ok(!json.includes('backup')&&!json.includes(settings.roofColor)&&!json.includes('modified'));
+  }
+  for(const action of ['accept','reject'])assert.equal((await send(`/${id}/${action}`,{baseRevision:4},again)).status,409);
+  const restored=await send(`/${id}/reject`,{baseRevision:6},again);
+  assert.deepEqual(restored.body,{id,source,revision:7,appearance:settings});
+  assert.deepEqual((await send('/reviews',undefined,again)).body,[]);
+  assert.deepEqual((await send('/batch')).body,[[appearanceKey(source),settings]]);
   if(cloud)assert.deepEqual([...files.keys()].sort(),[`file:${id}.json`,'file:appearances.json'].sort());else assert.deepEqual((await readdir(directory)).sort(),[`${id}.json`,'appearances.json'].sort());
 });

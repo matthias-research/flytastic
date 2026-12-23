@@ -306,6 +306,7 @@ export function createNearDetail(C,viewer,{houseBatch,workerFactory=()=>new Work
       // One millisecond / 64 features total per frame, shared by all tiles.
       const deadline=performance.now()+1;let applied=0;
       for(const entry of entries.values()) {
+        entry.highlighted=houseBatch?.highlighted;
         if(entry.parts&&!entry.ready) {
           while(entry.part<entry.parts.length&&applied<64&&performance.now()<deadline) {
             const part=entry.parts[entry.part],rgb=entry.colors[entry.part];

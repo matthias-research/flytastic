@@ -135,6 +135,10 @@ test('each resident part gets its own window data even when the geometry arrives
   let uploads=0,releases=0;
   const C={VERSION:'1.146.0',Texture:class{
     constructor(options){uploads++;this.bytes=options.source.arrayBufferView;}
+    copyFrom({source,xOffset,yOffset}){
+      assert.deepEqual([source.width,source.height,xOffset,yOffset],[1,1,1,0]);
+      this.bytes.set(source.arrayBufferView,4);
+    }
     destroy(){releases++;}
   },Sampler:class{},TextureMinificationFilter:{NEAREST:1},TextureMagnificationFilter:{NEAREST:1}};
   const warmup=createDetailShaderWarmup(C,{canvas:{getContext:()=>({getExtension:()=>null})},scene:{context:{defaultTexture:'empty'}}});
@@ -144,11 +148,22 @@ test('each resident part gets its own window data even when the geometry arrives
   models.forEach(m=>m.update(frame));
   assert.equal(frame.commandList[1].uniformMap.u_facadeMap(),'empty');
   const a=grid(wall),b=grid(wall);
+  a.editedFeatures=[[0,'edited']];
+  const initial=a.pixels[7];
+  entry.highlighted=new Set(['edited']);
   entry.facades=[a,b];
   for(let i=0;i<2;i++)models.forEach(m=>m.update(frame));
   assert.equal(frame.commandList[1].uniformMap.u_facadeMap().bytes,a.pixels);
   assert.equal(frame.commandList[2].uniformMap.u_facadeMap().bytes,b.pixels);
   assert.deepEqual(unrelated.uniformMap,{});
+  assert.equal(a.pixels[7],initial|16);
+  entry.highlighted=undefined;
+  models.forEach(m=>m.update(frame));
+  assert.equal(a.pixels[7],initial);
+  entry.highlighted=new Set(['edited']);
+  models.forEach(m=>m.update(frame));
+  assert.equal(a.pixels[7],initial|16);
+  assert.equal(b.pixels[7],initial);
   const changed=grid(wall);
   entry.facades=[changed];
   models.forEach(m=>m.update(frame));

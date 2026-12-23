@@ -167,6 +167,7 @@ export function createViewDetail(C,viewer,{houseBatch,enabled=true,materialDetai
       if(!enabled)return;
       startWorker();const deadline=performance.now()+1;let count=0;
       for(const entry of entries.values()){
+        entry.highlighted=houseBatch?.highlighted;
         if(entry.colors){
           while(entry.part<entry.parts.length&&count<64&&performance.now()<deadline){
             const part=entry.parts[entry.part],rgb=entry.colors[entry.part];

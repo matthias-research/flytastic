@@ -1,3 +1,4 @@
+import {houseRequest} from './house-contributions.js';
 import {prepareHouse,loadHouseModel} from './house-model.js';
 import {extractBuilding,demoTriangles} from './house-building.js';
 import {facadeStyle,customWallGrid,facadeUniform} from './building-appearance.js';
@@ -5,17 +6,14 @@ import {appearanceId,resolvedAppearance,appearanceUniforms} from './house-appear
 import {createSceneryShader} from './near-detail.js';
 import {configureAmbientOcclusion} from './ambient-occlusion.js';
 
-const $=id=>document.getElementById(id),C=window.Cesium,api='/api/house-appearance';
+const $=id=>document.getElementById(id),C=window.Cesium;
 let source,id,house,record,model,shader,sphere,initialView,style,busy=true,appearance={},saved={},error='',disposed=false;
 const abort=new AbortController();
 let returnUrl='/?model=swisstopo&detail=1',leaving=false;
 const ordered=value=>JSON.stringify(Object.entries(value).sort(([a],[b])=>a.localeCompare(b)));
 const dirty=()=>ordered(appearance)!==ordered(saved);
 const message=(text,failed=false)=>{$('status').textContent=text;$('status').dataset.error=String(failed);};
-async function request(route='',data){
-  const response=await fetch(api+route,{signal:abort.signal,...(data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})});
-  const result=await response.json();if(!response.ok)throw Error(result.error||'Anfrage fehlgeschlagen.');return result;
-}
+const request=(route,data)=>houseRequest(route,data,abort.signal);
 const guard=fn=>async(...args)=>{if(busy)return;busy=true;controls();try{await fn(...args);}catch(e){message(e.message,true);}finally{busy=false;controls();}};
 function controls(){
   $('parameters').disabled=busy||leaving||!house;
@@ -129,7 +127,7 @@ window.addEventListener('beforeunload',e=>{if(dirty()){e.preventDefault();e.retu
 window.addEventListener('pagehide',()=>{disposed=true;abort.abort();viewer.destroy();if(shader&&!shader.isDestroyed())shader.destroy();});
 async function boot(){
   try{const back=sessionStorage.getItem('flytastic:return');if(back?.startsWith('/?'))returnUrl=back;}catch{}
-  await request('/session');const query=new URLSearchParams(location.search);
+  const query=new URLSearchParams(location.search);
   if(query.has('id')){id=query.get('id');record=await request(`/${id}`);if(!record)throw Error('Haus nicht gefunden.');source=record.source;}
   else if(query.has('demo'))source={tile:{url:'https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/v1/20260520/demo.b3dm',frame:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],upAxis:'Z'},part:0,feature:0};
   else if(location.hash){const {view,...selected}=JSON.parse(decodeURIComponent(location.hash.slice(1)));source=selected;initialView=view;}

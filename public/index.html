@@ -6,7 +6,7 @@
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/mobile-fullscreen.css">
   <script type="module" src="/mobile-fullscreen.js"></script>
-</head>
+<link rel="stylesheet" href="/house-review.css"></head>
 <body>
   <div id="viewport" tabindex="0" aria-label="3D terrain. Drag to pan, scroll to zoom, right drag or Control drag to orbit. Use W A S D to fly."><canvas id="scene"></canvas><div id="cesium-scene" hidden></div></div>
   <header><a class="brand" href="/">flytastic<span>WEB / 01</span></a><div class="edition"><i></i> SWISS TERRAIN EXPLORER</div><button id="reset">Reset view ↗</button></header>
@@ -57,6 +57,20 @@
       <label class="checkbox-label"><input id="near-detail" type="checkbox" disabled> Häuser und Bäume</label>
       <label class="checkbox-label"><input id="house-numbers" type="checkbox" disabled aria-describedby="house-number-status"> Hausnummern</label>
       <p class="model-credit" id="house-number-status" role="status" hidden></p>
+      <details id="review-menu">
+        <summary>Hausänderungen prüfen</summary>
+        <form id="review-login">
+          <label for="review-key">Administratorschlüssel</label>
+          <input id="review-key" type="password" autocomplete="current-password" required>
+          <button type="submit">Anmelden</button>
+        </form>
+        <div id="review-tools" hidden>
+          <label class="checkbox-label"><input id="highlight-changes" type="checkbox"> Geänderte Häuser hervorheben</label>
+          <p id="review-count"></p>
+          <button id="review-refresh">Aktualisieren</button> <button id="review-logout">Abmelden</button>
+        </div>
+        <p id="review-status" role="status"></p>
+      </details>
       <div id="flight-radius-settings">
         <div class="speed-label"><label for="flight-radius">FLIGHT SCENERY RADIUS</label><span id="flight-radius-value">800 m</span></div>
         <input id="flight-radius" type="range" min="200" max="5000" step="100" value="800" aria-label="House and tree radius from the camera during flight, in metres" disabled>
@@ -98,6 +112,11 @@
   </aside>
   <section id="house-card" hidden aria-label="Ausgewähltes Haus"><button id="house-dismiss" aria-label="Auswahl schliessen">×</button><strong>Ausgewähltes Haus</strong><p id="house-identity"></p><p id="house-geometry" role="status"></p><button id="customize-house" class="primary">Haus anpassen</button>
     <div class="house-clipboard"><button id="copy-house">Kopieren</button><button id="paste-house" disabled>Einfügen</button></div>
+    <div id="selected-review" hidden>
+      <p id="comparison-status" role="status"></p>
+      <button id="compare-house" aria-pressed="false">Vergleichen</button>
+      <div class="house-clipboard"><button id="accept-house">Akzeptieren</button><button id="reject-house">Ablehnen</button></div>
+    </div>
   </section>
   <section class="telemetry" aria-label="Fluginformation">
     <span title="Zielhöhe über Grund"><strong id="target-height">—</strong><small>m</small></span>

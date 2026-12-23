@@ -7,7 +7,7 @@ import path from 'node:path';
 
 const port='3055',base=`http://127.0.0.1:${port}`,directory=path.resolve('.local/house-menu-taps-'+Date.now());
 await mkdir(directory,{recursive:true});
-const server=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:port,FLYTASTIC_TEXTURES:directory},windowsHide:true,stdio:'pipe'});
+const server=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:port,FLYTASTIC_TEXTURES:directory,FLYTASTIC_OWNER_KEY:'review-test'},windowsHide:true,stdio:'pipe'});
 let browser,logs='';server.stdout.on('data',s=>logs+=s);server.stderr.on('data',s=>logs+=s);
 try {
   for(let i=0;i<80;i++){try{if((await fetch(base+'/api/models')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));}
@@ -31,6 +31,20 @@ try {
       body:JSON.stringify({source:{...source,feature},baseRevision:0,appearance:feature?{wallColor:'#777777'}:settings})});
     assert.ok(saved.ok);
   }
+  // Simulate a managed widget that requires one interaction on paste.
+  await page.route('**/api/house-appearance/session',r=>r.fulfill({json:{owner:false,siteKey:'test'}}),{times:1});
+  await page.evaluate(()=>{
+    window.turnstile={
+      render(el,options){
+        options['before-interactive-callback']();
+        const button=document.createElement('button');
+        button.textContent='Test challenge';
+        button.onclick=()=>options.callback(options.action+'-token');
+        el.append(button);return 'test';
+      },
+      remove(){delete window.turnstile;},
+    };
+  });
   await page.evaluate(()=>window.testHouseSelection());
   await page.touchscreen.tap(180,320);await page.locator('#house-card').waitFor({state:'visible'});
   const textureBox=await page.locator('#customize-house').boundingBox(),point={x:textureBox.x+textureBox.width/2,y:textureBox.y+textureBox.height/2};
@@ -54,7 +68,13 @@ try {
     await page.touchscreen.tap(180,320);
     await page.dispatchEvent('#paste-house','click',{detail:1});
     assert.equal((await read(feature))?.revision,feature===1?1:undefined);
-    await paste.tap();await page.getByText('Eingefügt und gespeichert.',{exact:true}).waitFor();
+    await paste.tap();
+    if(feature===1){
+      const request=page.waitForRequest(r=>r.url().endsWith('/save'));
+      await page.getByText('Test challenge').tap();
+      assert.equal((await request).headers()['x-turnstile-token'],'house_save-token');
+    }
+    await page.getByText('Eingefügt und gespeichert.',{exact:true}).waitFor();
     const target=await read(feature);
     assert.deepEqual(target.appearance,settings);
     assert.deepEqual(target.source,{...source,feature});
@@ -74,9 +94,35 @@ try {
   release();
   await paste.tap();await page.getByText('Eingefügt und gespeichert.',{exact:true}).waitFor();
   assert.deepEqual((await read(3)).appearance,settings,'Quick selection still pastes from the intended house');
+  assert.ok(await page.locator('#selected-review').isHidden());
+  await page.locator('#house-dismiss').tap();
+  await page.locator('#view-menu').tap();
+  await page.locator('#review-menu summary').tap();
+  await page.locator('#review-key').fill('review-test');
+  await page.locator('#review-login button').tap();
+  await page.getByText('4 Häuser zur Prüfung').waitFor();
+  assert.ok(await page.locator('#highlight-changes').isChecked());
+  await page.locator('#highlight-changes').uncheck();
+  await page.locator('#highlight-changes').check();
+  await page.locator('#view-menu').tap();
+  await page.touchscreen.tap(180,320);
+  await page.locator('#compare-house').tap();
+  await page.getByText('Sicherung · Vorschau').waitFor();
+  assert.ok(await paste.isDisabled());
+  assert.deepEqual((await read(3)).appearance,settings);
+  await page.locator('#house-card').screenshot({path:path.join(directory,'review.png')});
+  await page.locator('#reject-house').tap();
+  await page.getByText('Sicherung wiederhergestellt.').waitFor();
+  assert.deepEqual((await read(3)).appearance,{});
+  await paste.tap();
+  await page.locator('#selected-review').waitFor({state:'visible'});
+  await page.locator('#accept-house').tap();
+  await page.getByText('Änderungen akzeptiert.').waitFor();
+  assert.deepEqual((await read(3)).appearance,settings);
+  assert.ok(await page.locator('#selected-review').isHidden());
   await page.locator('#customize-house').tap();await page.waitForURL('**/house-editor.html*');
   assert.equal(await page.title(),'House editor reached','A separate tap still opens the editor');
   await page.goBack();await page.waitForFunction(()=>window.flytastic?.ready,null,{timeout:45000});await page.evaluate(()=>window.testHouseSelection());
   await page.touchscreen.tap(180,320);assert.ok(await paste.isEnabled(),'Clipboard survives editor navigation');await page.locator('#customize-house').focus();await page.keyboard.press('Enter');await page.waitForURL('**/house-editor.html*');
-  assert.deepEqual(errors,[]);console.log('Phone house menu checks passed: selection click is ignored, copy and repeated paste preserve target identity, conflicts keep the clipboard, keyboard activation works, retired photo controls are absent.');
+  assert.deepEqual(errors,[]);console.log('Phone house menu, verification, comparison, accept and reject passed: selection click is ignored, copy and repeated paste preserve target identity, conflicts keep the clipboard, keyboard activation works, retired photo controls are absent.');
 }catch(e){console.error(logs);throw e;}finally{await browser?.close();server.kill();}

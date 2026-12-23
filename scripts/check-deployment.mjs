@@ -16,7 +16,10 @@ for(const pack of catalog) {
 }
 for(const [route,file]of [['/api/elevation','elev100.dat'],['/api/tree','elevtree.dat']])assert.equal(digest(Buffer.from(await(await get(route)).arrayBuffer())),digest(await readFile(new URL('../models/original/GEODAT/'+file,import.meta.url))));
 const index=await(await get('/api/house-appearance')).json();
-assert.ok(index.every(item=>item.appearance===true));
+assert.ok(index.every(item=>item.appearance===true&&!('backup' in item)&&!('modified' in item)));
+const session=await (await get('/api/house-appearance/session')).json();
+assert.ok(!session.owner&&session.siteKey);
+assert.equal((await fetch(base+'/api/house-appearance/reviews')).status,403);
 const batch=await (await get('/api/house-appearance/batch')).json();
 assert.ok(batch.every(([key,params])=>key.startsWith('appearance:')&&params&&typeof params==='object'));
 assert.equal(batch.length,index.length);

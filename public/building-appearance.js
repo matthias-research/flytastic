@@ -297,6 +297,7 @@ vec4 houseTexel(int id,int field){
 }
 vec3 houseRoof(int id,vec3 sampled){
   int flags=int(round(houseTexel(id,1).a*255.0));
+  if((flags&16)!=0)return vec3(1.0,0.42,0.015);
   return (flags&2)!=0?houseTexel(id,3).rgb:sampled;
 }
 vec3 facadeColor(int id,float distanceToEye){
@@ -307,6 +308,7 @@ vec3 facadeColor(int id,float distanceToEye){
   #ifdef HAS_SELECTED_FEATURE_ID
   vec4 paint=houseTexel(id,1);
   int flags=int(round(paint.a*255.0));
+  if((flags&16)!=0)return vec3(1.0,0.52,0.03);
   if((flags&1)!=0)wall=paint.rgb;
   if((flags&8)!=0)return wall;
   vec4 shutterStyle=houseTexel(id,2);

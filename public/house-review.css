@@ -1,0 +1,16 @@
+#review-menu{margin:12px 0;padding:10px 0;border-block:1px solid #ffffff20;font-size:13px}
+#review-menu summary{cursor:pointer;color:#d4b9ff}
+#review-login,#review-tools{margin-top:12px}
+#review-key{box-sizing:border-box;width:100%;margin:6px 0;padding:10px;border:1px solid #62576e;border-radius:6px;background:#201d26;color:white}
+#review-tools button,#review-login button{padding:9px}
+#review-status:empty{display:none}
+#review-count,#comparison-status{color:#ffbf78;font-size:13px}
+#selected-review{margin-top:14px;border-top:1px solid #62576e}
+#compare-house{width:100%;min-height:44px}
+#compare-house[aria-pressed=true]{border-color:#ffbf78}
+#accept-house{color:#bcecba}
+#reject-house{color:#ffafa4}
+.house-verification{padding:20px;color:#f3eff9;border:1px solid #655875;border-radius:12px;background:#252429}
+.house-verification::backdrop{background:#0009}
+.house-verification div{margin:14px 0}
+.house-verification button{width:100%}
