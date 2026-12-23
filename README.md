@@ -625,10 +625,9 @@ The Worker serves static assets and the original landscape API. Original imagery
 archives live as 32 MiB R2 chunks and are decoded on demand. House settings
 use the existing SQLite-backed Durable Object. The house editor
 does not access R2. Guest sessions use signed, secure, HTTP-only cookies.
-Contribution writes are limited to 60 per hour per guest session and IP address.
-The current
-shared appearance index is intended for the initial deployment; partitioned
-geographic lookup is still needed before nationwide contribution volume.
+House saves and pastes have no hourly quota per session or IP address.
+The current shared appearance index is intended for the initial deployment.
+Nationwide contribution volume will require geographic partitioning.
 
 Initial provisioning used `scripts/configure-cloudflare-secrets.mjs` and
 `scripts/upload-cloudflare-data.mjs` for the landscape data. Running secret

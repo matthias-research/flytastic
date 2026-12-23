@@ -208,7 +208,6 @@ async function transferHouse(paste){
     const saved=await fetch(url+'/save',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({source,appearance:settings,baseRevision:record?.revision??0})});
     if(saved.status===409)return status('Haus wurde inzwischen geändert. Bitte erneut prüfen.');
-    if(saved.status===429)return status('Zu viele Änderungen. Bitte später erneut versuchen.');
     if(!saved.ok)throw Error();
     const next=await saved.json();
     renderer?.updateHouse?.(next);

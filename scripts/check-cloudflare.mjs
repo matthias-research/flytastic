@@ -48,9 +48,15 @@ try {
   await worker.evictDurableObject('TEXTURES',{name:'main'});
   assert.deepEqual((await send('/batch')).body,[[appearanceKey(source),{}]]);
   assert.deepEqual((await send(`/${id}`)).body,saved.body,'Appearance survives Durable Object eviction');
-  assert.equal((await save(2,appearance)).status,200,'Guest saves continue after eviction');
+  // The same guest and IP must be able to update an entire neighborhood.
+  for(let revision=3;revision<=65;revision++){
+    const result=await save(revision-1,{...appearance,windows:revision%2===0});
+    assert.equal(result.status,200,`Save ${revision} failed: ${JSON.stringify(result.body)}`);
+    assert.equal(result.body.revision,revision);
+  }
+  assert.deepEqual((await send(`/${id}`)).body,{id,source,revision:65,appearance});
   assert.equal((await env.DATA.list({prefix:'textures/assets/'})).objects.length,0,'Parameter edits create no texture assets');
-  console.log('Cloudflare appearance workflow passed: disabled legacy writes, guest saves, direct replacement, conflicts, CSRF rejection and persistence after eviction.');
+  console.log('Cloudflare appearance workflow passed: disabled legacy writes, 65 saves in one guest session, direct replacement, conflicts, CSRF rejection and persistence after eviction.');
 
   const catalog=JSON.parse(await readFile('.cloudflare/catalog.json','utf8')),pack=catalog.find(p=>p.id==='I');
   await env.DATA.put('original/'+pack.name+'/0',await readFile('models/original/GEODAT/'+pack.name));
