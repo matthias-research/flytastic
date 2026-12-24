@@ -1,4 +1,5 @@
 import {houseRequest} from './house-contributions.js';
+import {addCameraButton} from './house-camera.js';
 import {prepareHouse,loadHouseModel} from './house-model.js';
 import {extractBuilding,demoTriangles} from './house-building.js';
 import {facadeStyle,customWallGrid,facadeUniform} from './building-appearance.js';
@@ -22,6 +23,8 @@ function controls(){
   const noWindows=appearance.windows===false;
   for(const key of ['window-spacing','window-width','window-height','shutters'])$(key).disabled=noWindows;
   $('shutter-color').disabled=noWindows||appearance.shutters!==true;
+  $('shutter-eyedropper').disabled=!canPickColor||$('shutter-color').disabled;
+  if($('shutter-camera'))$('shutter-camera').disabled=$('shutter-color').disabled;
 }
 function sync(){
   const values=resolvedAppearance(source,house.mesh,style,appearance);
@@ -49,10 +52,12 @@ function change(key,value){
   if(value===undefined)delete appearance[key];else appearance[key]=value;
   if(key==='windowSpacing')updateGrid();sync();message('Vorschau · Noch nicht gespeichert.');
 }
-for(const [element,key] of [['roof-color','roofColor'],['wall-color','wallColor'],['shutter-color','shutterColor']])$(element).oninput=e=>change(key,e.target.value);
 const canPickColor=typeof window.EyeDropper==='function';
 $('eyedropper-help').hidden=canPickColor;
-for(const [surface,key] of [['roof','roofColor'],['wall','wallColor']]){
+for(const surface of ['roof','wall','shutter']){
+  const key=surface+'Color';
+  $(surface+'-color').oninput=e=>change(key,e.target.value);
+  addCameraButton(surface,color=>change(key,color));
   const button=$(surface+'-eyedropper');
   button.disabled=!canPickColor;
   button.onclick=async()=>{
@@ -65,6 +70,9 @@ for(const [surface,key] of [['roof','roofColor'],['wall','wallColor']]){
       if(e.name!=='AbortError'&&!disposed)message('Die Pipette konnte nicht geöffnet werden. Bitte das Farbfeld verwenden.',true);
     }
   };
+}
+if($('roof-camera')&&!canPickColor){
+  $('eyedropper-help').textContent='Die Pipette ist hier nicht verfügbar. Verwende die Kamera oder das Farbfeld.';
 }
 $('window-width').oninput=e=>change('windowWidthRatio',Number(e.target.value)/100);
 $('window-spacing').oninput=e=>change('windowSpacing',Number(e.target.value)===20?0:Number(e.target.value));

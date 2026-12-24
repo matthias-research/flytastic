@@ -48,7 +48,10 @@ try {
     const {context,page}=await phone();await page.setViewportSize(landscape);await shown(page);
     await page.getByRole('button',{name:'Nicht jetzt'}).click();await hidden(page);
     await page.setViewportSize({width:850,height:390});await hidden(page);
-    await page.setViewportSize(portrait);await page.setViewportSize(landscape);await shown(page);
+    // Let the browser deliver the portrait change before rotating back.
+    await page.setViewportSize(portrait);
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    await page.setViewportSize(landscape);await shown(page);
     await page.keyboard.press('Escape');await hidden(page);assert.deepEqual(await page.evaluate(()=>window.fullscreenRequests),[]);
     await context.close();
   }

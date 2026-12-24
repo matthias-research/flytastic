@@ -10,7 +10,7 @@ try{
   server=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:port,FLYTASTIC_TEXTURES:directory},windowsHide:true,stdio:['ignore','pipe','pipe']});
   server.stdout.on('data',b=>logs+=b);server.stderr.on('data',b=>logs+=b);
   for(let i=0;i<80;i++){try{if((await fetch(base+'/api/models')).ok)break;}catch{}await new Promise(resolve=>setTimeout(resolve,100));}
-  browser=await chromium.launch({channel:process.env.FLYTASTIC_TEST_BROWSER||'chrome',headless:true});
+  browser=await chromium.launch({channel:process.env.FLYTASTIC_TEST_BROWSER||'chrome',headless:true,args:['--use-fake-device-for-media-stream']});
   const page=await browser.newPage({viewport:{width:1400,height:950}}),errors=[],writes=[],preparations=[];
   page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(r.url().endsWith('/save'))writes.push(r.postDataJSON());if(r.url().endsWith('/prepare'))preparations.push(r.url());});
   const ready=()=>page.waitForFunction(()=>window.houseWorkshop?.state.views.modelReady&&!document.getElementById('parameters').disabled,null,{timeout:60000});
@@ -33,6 +33,7 @@ try{
     };
   });
   await page.goto(base+'/house-editor.html?demo=1');await ready();
+  assert.equal(await page.locator('.camera-button').count(),0,'Desktop keeps the existing color controls');
   assert.equal(await page.locator('#windows').isChecked(),true,'Windows are enabled by default');
   assert.equal(await page.locator('input[type=file],#alignment,#select-all,#set').count(),0);
   assert.equal(await page.evaluate(()=>Boolean(window.houseWorkshop.state.house.uvs)),false);
@@ -71,8 +72,13 @@ try{
   await page.locator('#wall-eyedropper').press('Enter');
   assert.equal(await page.inputValue('#wall-color'),'#e8dba3');
   assert.equal(await page.inputValue('#roof-color'),'#993322');
+  assert.deepEqual(await page.locator('.parameter input[type=color]').evaluateAll(inputs=>inputs.map(i=>i.id)),['roof-color','wall-color','shutter-color']);
+  assert.ok(await page.locator('#shutter-eyedropper').isDisabled());
+  await page.locator('#window-width').fill('65');await page.locator('#shutters').check();
+  await page.evaluate(()=>window.sampleColor='#2255BB');
+  await page.click('#shutter-eyedropper');
+  assert.equal(await page.inputValue('#shutter-color'),'#2255bb');
   assert.equal(writes.length,0,'Sampling only changes the preview until saved');
-  await page.locator('#window-width').fill('65');await page.locator('#shutters').check();await color('shutter-color','#2255bb');
   await page.waitForTimeout(350);assert.notDeepEqual(await page.locator('#building-view').screenshot(),defaultImage);
   const expected={roofColor:'#993322',wallColor:'#e8dba3',windowWidthRatio:0.65,shutters:true,shutterColor:'#2255bb'};
   assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.appearance),expected);
@@ -88,7 +94,9 @@ try{
   await reopen();assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.appearance),expected);
   assert.equal(await page.locator('#windows').isChecked(),false,'Window visibility survives reload');
   assert.equal(await page.locator('#shutters').isDisabled(),true);
+  assert.ok(await page.locator('#shutter-eyedropper').isDisabled());
   await page.locator('#windows').check();expected.windows=true;
+  assert.ok(await page.locator('#shutter-eyedropper').isEnabled());
   await exitEditor('OK');await reopen();
   assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.appearance),expected);
   await page.click('#reset-all');await exitEditor('Cancel');await reopen();
@@ -140,13 +148,14 @@ try{
   assert.equal(await page.locator('#wall-eyedropper').isEnabled(),true);
   await page.setViewportSize({width:390,height:844});await page.waitForTimeout(250);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await page.screenshot({path:path.join(directory,'mobile.png'),fullPage:true});
-  for(const surface of ['roof','wall']){
+  for(const surface of ['roof','wall','shutter']){
     const input=await page.locator('#'+surface+'-color').boundingBox(),button=await page.locator('#'+surface+'-eyedropper').boundingBox();
     assert.ok(button.x>=input.x+input.width&&button.y===input.y&&button.width>=44&&button.height>=44);
   }
   await page.goto(base+'/house-editor.html?demo=1&noPicker=1');await ready();
   assert.equal(await page.locator('#eyedropper-help').isVisible(),true);
-  for(const surface of ['roof','wall']){
+  await page.locator('#shutters').check();
+  for(const surface of ['roof','wall','shutter']){
     assert.equal(await page.locator('#'+surface+'-eyedropper').isDisabled(),true);
     assert.equal(await page.locator('#'+surface+'-color').isEnabled(),true);
   }
@@ -159,5 +168,64 @@ try{
   await exitEditor('Cancel');
   await reopen();assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.appearance),{});
   assert.equal(await page.evaluate(()=>window.houseWorkshop.state.views.error),'');assert.deepEqual(errors,[]);
-  console.log('House appearance browser checks passed: live shader, settings, save/reload, direct replacement and Cancel, mobile layout, no legacy editor or UV preparation. Screenshots: '+directory);
+  await checkCamera();
+  console.log('House editor checks passed for preview, save, reload, Cancel, mobile layout, eyedroppers and camera sampling. Screenshots in '+directory);
 }catch(e){console.error(logs);throw e;}finally{await browser?.close();server?.kill();}
+
+async function checkCamera(){
+  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,permissions:['camera']});
+  const page=await context.newPage(),errors=[],posts=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('request',r=>{if(r.method()==='POST')posts.push(r.url());});
+  await page.addInitScript(()=>{delete window.EyeDropper;});
+  await page.goto(base+'/house-editor.html?demo=1');
+  await page.waitForFunction(()=>window.houseWorkshop?.state.views.modelReady);
+  const dialog=page.locator('#color-camera'),capture=page.locator('#camera-capture');
+  const open=async surface=>{
+    await page.locator('#'+surface+'-camera').tap();
+    await capture.waitFor({state:'visible',timeout:10000});
+    assert.match(await page.locator('#camera-hex').textContent(),/^#[0-9A-F]{6}$/);
+    await page.evaluate(()=>window.testCameraStream=document.querySelector('#color-camera video').srcObject);
+  };
+  const closed=async()=>{
+    await dialog.waitFor({state:'hidden'});
+    assert.equal(await page.evaluate(()=>window.testCameraStream.active),false);
+  };
+  assert.equal(await page.locator('.camera-button').count(),3);
+  assert.ok(await page.locator('#wall-eyedropper').isDisabled());
+  assert.ok(await page.locator('#shutter-camera').isDisabled());
+  await page.screenshot({path:path.join(directory,'camera-buttons.png'),fullPage:true});
+  await open('wall');
+  await page.screenshot({path:path.join(directory,'camera-preview.png')});
+  await page.setViewportSize({width:844,height:390});
+  await page.waitForFunction(()=>document.getElementById('color-camera').clientWidth===844);
+  assert.equal(await page.locator('#mobile-fullscreen[open]').count(),0);
+  const target=await page.locator('#camera-target').boundingBox();
+  assert.equal(target.x+target.width/2,422);
+  assert.equal(target.y+target.height/2,195);
+  await page.setViewportSize({width:390,height:844});
+  await page.locator('#camera-cancel').tap();await closed();
+  assert.equal(await page.evaluate(()=>window.houseWorkshop.state.dirty),false);
+  await page.locator('#shutters').check();
+  for(const surface of ['roof','wall','shutter']){
+    await open(surface);
+    await dialog.dispatchEvent('touchstart',{touches:[{identifier:1,clientX:120,clientY:300},{identifier:2,clientX:180,clientY:300}]});
+    await dialog.dispatchEvent('touchmove',{touches:[{identifier:1,clientX:90,clientY:300},{identifier:2,clientX:210,clientY:300}]});
+    assert.equal(await page.locator('#camera-zoom').textContent(),'2,0×');
+    await capture.tap();await closed();
+    const sampled=await page.evaluate(s=>window.houseWorkshop.state.appearance[s+'Color'],surface);
+    assert.match(sampled,/^#[0-9a-f]{6}$/);
+    assert.equal(await page.inputValue('#'+surface+'-color'),sampled);
+  }
+  const before=await page.evaluate(()=>window.houseWorkshop.state.appearance);
+  await page.evaluate(()=>{
+    navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('Denied','NotAllowedError');};
+  });
+  await page.locator('#wall-camera').tap();
+  await page.getByText(/Kamerazugriff blockiert/).waitFor();
+  await page.locator('#camera-cancel').tap();
+  assert.deepEqual(await page.evaluate(()=>window.houseWorkshop.state.appearance),before);
+  assert.deepEqual(posts,[],'Camera sampling never posts an image or settings');
+  assert.deepEqual(errors,[]);
+  await context.close();
+}

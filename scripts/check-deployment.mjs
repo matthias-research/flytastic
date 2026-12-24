@@ -42,7 +42,7 @@ try {
   }
   await page.goto(base+'/house-editor.html?demo=1');
   await page.waitForFunction(()=>window.houseWorkshop?.state.views.modelReady,null,{timeout:90000});
-  assert.equal(await page.locator('#parameters').isVisible(),true);assert.equal(await page.locator('#roof-eyedropper,#wall-eyedropper').count(),2);
+  assert.equal(await page.locator('#parameters').isVisible(),true);assert.equal(await page.locator('#roof-eyedropper,#wall-eyedropper,#shutter-eyedropper').count(),3);
   await page.screenshot({path:'.local/deployment-check/editor.png'});
   assert.deepEqual(errors,[]);console.log('Live editor preview passed.');
 }finally{await browser.close();}

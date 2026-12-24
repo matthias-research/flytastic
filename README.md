@@ -55,9 +55,17 @@ caches. Returning to an already viewed surface avoids rebuilding its heightmaps.
 Choose **Swisstopo**, enable houses, select a house, then choose **Haus anpassen**.
 The editor previews the whole building while you adjust roof color, wall color,
 horizontal window spacing, window width, window height, window shutters and shutter color.
-Use the eyedropper beside **Dachfarbe** or **Wandfarbe** to pick a visible pixel
+Use the eyedropper beside **Dachfarbe**, **Wandfarbe** or **Farbe der Fensterläden** to pick a visible pixel
 anywhere on your screen. Press Escape to cancel. If the browser does not
 support screen picking, the standard color fields remain available.
+
+On phones, tap the camera icon beside a color and allow camera access. Aim the
+center circle at the surface and pinch to zoom. The swatch shows the average
+color inside the circle. **Farbe übernehmen** applies it to the preview.
+**Abbrechen** keeps the previous color. **OK** saves the house settings.
+Camera access requires HTTPS or localhost. Images stay on the device and
+are never saved or uploaded.
+
 Horizontal spacing remains adjustable, including one window per wall at its maximum.
 Vertical floor spacing stays fixed. Width ranges
 from 10% to 100% of the horizontal spacing. Height ranges from 10% to 100% of

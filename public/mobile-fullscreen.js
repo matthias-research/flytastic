@@ -40,7 +40,7 @@ function offer() {
 function update() {
   const next=eligible();if(next===horizontal)return;
   const previous=horizontal;horizontal=next;
-  if(next){if(!document.fullscreenElement&&supported())offer();}
+  if(next){if(!document.fullscreenElement&&supported()&&!document.querySelector('dialog[open]'))offer();}
   else {dismiss();if(previous)void exitFullscreen();}
 }
 landscape.addEventListener('change',update);coarse.addEventListener('change',update);
