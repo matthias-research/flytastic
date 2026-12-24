@@ -380,15 +380,18 @@ function frame(now) {
   const targetHeight=Math.round(selectedHeight),input=controls.input(dt,targetHeight);
   // Keep view-based scenery while walking, even when the joystick is released.
   state.walking=Boolean(flight?.walking);
-  renderer?.setFlightControlled?.(!walking()&&(input.held||keys.size>0||Boolean(flight?.cruise)),state.walking);
-  // Keep roof coverage ready above the steering transition for quick descents.
+  const steering=input.held||keys.size>0||Boolean(flight?.cruise);
+  renderer?.setFlightControlled?.(!walking()&&steering,state.walking);
+  // Prepare a potential landing while flying low, without discarding recent
+  // street coverage on a pause or a brief climb above 200 m.
   if(flight&&targetHeight<=200&&sampleRoof){
     walkSurface??=createWalkSurface();
-    // While climbing, request coverage for the speed we'll reach in a second.
-    const climbing=(lift>0||input.raising)&&flight.state.velocity>0;
+    const climbing=flight.walking&&(lift>0||input.raising)&&flight.state.velocity>0;
     const ahead=climbing?heightAtPosition(heightPosition(selectedHeight)+1/6):targetHeight;
-    walkSurface.update(state.eye[0]*1000,-state.eye[2]*1000,now,ahead,flight.state.heading,flight.state.velocity*flight.speed/3.6);
-  }else if(walkSurface){walkSurface.dispose();walkSurface=undefined;}
+    const {east,north,heading,velocity}=flight.state;
+    const braking=!flight.cruise&&!keys.has('KeyW')&&!keys.has('ArrowUp')&&!(input.held&&input.y>.02);
+    walkSurface.update(east,north,now,targetHeight,heading,velocity*flight.speed/3.6,{ahead,braking});
+  }else walkSurface?.suspend();
   if(flight&&!resetting) {
     flight.speedLimit=+$('speed').value;
     flight.x=keys.has('KeyD')||keys.has('ArrowRight')?1:keys.has('KeyA')||keys.has('ArrowLeft')?-1:input.x;

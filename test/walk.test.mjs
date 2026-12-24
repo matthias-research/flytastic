@@ -1,11 +1,89 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {FlightController,maximumFlightSpeed,heightAtPosition,heightPosition,walkThrottle} from '../public/flight.js';
-import {createWalkGrid,obstacleAt,walkRegion,walkVertex,walkCellSize} from '../public/walk-surface.js';
+import {createWalkGrid,createWalkSurface,obstacleAt,walkRegion,walkVertex,walkCellSize} from '../public/walk-surface.js';
 import {swissToWgs} from '../public/swiss-coordinates.js';
 import {Terrain} from '../public/terrain.js';
 
 const run=(c,seconds)=>{for(let i=0;i<seconds*60;i++)c.step(1/60);};
+function walkHarness(){
+  const messages=[];
+  let worker;
+  const surface=createWalkSurface(()=>worker={postMessage:m=>messages.push(m),terminate(){this.stopped=true;}});
+  function complete(height,request=messages.at(-1)){
+    const {id,east,north,cell}=request;
+    const {grid}=createWalkGrid(east,north,cell);
+    grid.heights.fill(height);
+    worker.onmessage({data:{type:'walk',id,grid}});
+  }
+  return {messages,surface,complete,get worker(){return worker;}};
+}
+
+test('a 2 m to 200 m hop prefetches only the landing area and shares it on descent',()=>{
+  const {surface,messages,complete}=walkHarness();
+  surface.update(0,0,0,2,0,0);
+  complete(500);
+  surface.update(0,0,10,200,0,0);
+  surface.update(0,90,20,200,0,400);
+  assert.equal(messages.length,1,'No flight-sized roof analysis');
+  surface.update(0,100,30,200,0,400,{braking:true});
+  assert.equal(messages[1].cell,.25);
+  assert.equal(messages[1].north,170);
+  surface.update(0,164,32,45,0,20,{braking:true});
+  surface.update(0,167,36,20,0,3,{braking:true});
+  surface.update(0,168,40,2,0,0);
+  assert.equal(messages.length,2,'Keep the in-flight landing request');
+  assert.equal(surface.sample(0,168),undefined,'Wait for verified geometry');
+  complete(520);
+  assert.equal(surface.sample(0,168),520);
+  surface.update(0,0,50,2,0,0);
+  assert.equal(surface.sample(0,0),500);
+  assert.equal(messages.length,2,'Returning to the old position is a cache hit');
+});
+
+test('a descent supersedes an unfinished wide grid and ignores late results',()=>{
+  const {surface,messages,complete}=walkHarness();
+  surface.update(0,0,0,45,0,0);
+  const wide=messages[0];
+  assert.equal(wide.cell,2);
+  surface.update(0,100,10,2,0,0);
+  assert.equal(messages[1].cell,.25);
+  complete(520,wide);
+  assert.equal(surface.sample(0,100),undefined);
+  complete(480);
+  assert.equal(surface.sample(0,100),480);
+  surface.update(0,100,20,45,0,0);
+  complete(560);
+  assert.equal(surface.sample(0,100),480,'A coarse grid cannot hide the street');
+  assert.equal(surface.sample(0,200),560);
+});
+
+test('cancel unnecessary downloads, bound cached grids and free them on disposal',()=>{
+  const h=walkHarness(),{surface,messages,complete}=h;
+  for(let i=0;i<6;i++){
+    surface.update(i*200,0,i,2,0,0);
+    complete(i);
+  }
+  surface.update(0,0,7,2,0,0);
+  surface.update(1200,0,8,2,0,0);
+  complete(6);
+  assert.equal(surface.sample(0,0),0);
+  assert.equal(surface.sample(200,0),undefined,'The least recently used grid was evicted');
+  surface.update(1400,0,9,2,0,0);
+  const stale=messages.at(-1);
+  surface.update(0,0,10,2,0,0);
+  assert.equal(messages.at(-1).type,'cancelWalk');
+  complete(9,stale);
+  assert.equal(surface.sample(1400,0),undefined);
+  surface.suspend();
+  assert.ok(h.worker.stopped);
+  surface.update(0,0,11,2,0,0);
+  assert.equal(surface.sample(0,0),0);
+  assert.ok(h.worker.stopped,'No worker needed for a cached landing');
+  surface.dispose();
+  assert.equal(surface.sample(0,0),undefined);
+});
+
 function walker(obstacles=()=>0,ground=()=>500,height=2){
   const c=new FlightController({east:0,north:0,height:500+height,heading:0},ground,null,obstacles);
   c.setTargetHeight(height);

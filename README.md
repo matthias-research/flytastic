@@ -537,9 +537,12 @@ Movement pauses when the window loses focus.
 Swisstopo keeps the walking camera at least 25 cm above the roof height
 map, even when 3D scenery is hidden. Trees do not raise the camera.
 A worker samples nearby buildings into a 512 × 512 grid. At street level it
-covers 128 m at 0.25 m resolution. Higher targets expand coverage to keep
-up with faster movement. Roof edges include a 40 cm margin. Movement waits
-while coverage for the next step is unavailable.
+covers 128 m at 0.25 m resolution. Faster walking at higher targets expands
+coverage. When slowing down in flight at or below 200 m, the viewer starts
+loading a street grid at the predicted stopping point. Changing the target
+cancels obsolete work. Up to six completed grids (6 MiB) stay available for
+return visits. Roof edges include a 40 cm margin. Movement waits if the next
+step still lacks ground or building coverage.
 Run `npm run test:walk` for Chrome checks in Interlaken.
 
 ## Implementation

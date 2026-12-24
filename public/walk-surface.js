@@ -1,9 +1,10 @@
 import {geographic} from './near-detail-policy.js';
 import {swissToWgs,wgsToSwiss} from './swiss-coordinates.js';
+import {FLIGHT_HEIGHT} from './flight.js';
 
 // Expand roof footprints slightly so the eye clears walls and thin eaves.
 const size=512,bodyRadius=.4;
-// Keep the same memory budget. Cover more ground per update at higher speeds.
+// Cover more ground per update at higher walking speeds.
 export const walkCellSize=height=>height<=10 ? .25 : height<=30 ? 1 : 2;
 export function walkRegion(east,north,cell=.25){
   const corners=[];
@@ -60,35 +61,89 @@ export function obstacleAt(grid,east,north){
   if(x>=0&&y>=0&&x<size&&y<size)return grid.heights[y*size+x];
 }
 
-export function createWalkSurface(){
-  const worker=new Worker(new URL('./near-detail-worker.js',import.meta.url),{type:'module'});
-  let grid,pending=false,retryAt=0,error='';
+export function createWalkSurface(workerFactory=()=>new Worker(new URL('./near-detail-worker.js',import.meta.url),{type:'module'})){
+  // Each complete grid is 1 MiB. Keep the most recently used areas across
+  // changes of height and never publish a partially decoded surface.
+  const grids=[],capacity=6;
+  let worker,pending,sequence=0,failure;
   function failed(message){
-    pending=false;retryAt=performance.now()+5000;error=message;
+    failure={...pending,message,retryAt:performance.now()+5000};
+    pending=undefined;
     console.warn('Walking surface unavailable',message);
   }
-  worker.onerror=e=>failed(e.message);
-  worker.onmessage=({data})=>{
-    if(data.type!=='walk')return;
-    if(data.error){failed(data.error);return;}
-    grid=data.grid;pending=false;error='';
-  };
+  function startWorker(){
+    const instance=workerFactory();
+    instance.onerror=e=>{
+      if(worker!==instance)return;
+      if(pending)failed(e.message);
+      instance.terminate();worker=undefined;
+    };
+    instance.onmessage=({data})=>{
+      if(data.type!=='walk'||!pending||pending.id!==data.id)return;
+      if(data.error){failed(data.error);return;}
+      grids.unshift(data.grid);
+      if(grids.length>capacity)grids.pop();
+      pending=undefined;
+    };
+    return instance;
+  }
+  function cancel(){
+    if(pending)worker.postMessage({type:'cancelWalk'});
+    pending=failure=undefined;
+  }
+  function suspend(){
+    worker?.terminate();
+    worker=pending=failure=undefined;
+  }
   return {
-    update(east,north,now,height,heading,speed){
-      if(pending||now<retryAt)return;
-      const cell=walkCellSize(height),radius=size*cell/2;
+    update(east,north,now,height,heading,speed,{ahead=height,braking=false}={}){
+      // Keep the landing request through intermediate slider heights.
+      // Only sustained walking needs a wider grid for high travel speeds.
+      const flying=height>=FLIGHT_HEIGHT;
+      const landing=flying||braking;
+      const cell=landing ? .25 : walkCellSize(ahead),radius=size*cell/2;
+      if(flying&&!braking&&speed>radius/2){cancel();return;}
       const dx=Math.sin(heading),dy=Math.cos(heading);
-      if(grid?.cell===cell){
-        const x=east-grid.east,y=north-grid.north;
-        if(Math.max(Math.abs(x),Math.abs(y))<radius*.6&&x*dx+y*dy<radius*.25)return;
+      if(flying&&braking){
+        // Approximate the stopping point during the 0.35 s throttle ramp.
+        // This prediction is only used for prefetch, never for collision checks.
+        east+=dx*speed*.175;north+=dy*speed*.175;
       }
+      const ready=grids.findIndex(grid=>{
+        if(grid.cell!==cell)return false;
+        const x=east-grid.east,y=north-grid.north;
+        return Math.max(Math.abs(x),Math.abs(y))<radius*.6&&x*dx+y*dy<radius*.25;
+      });
+      if(ready>=0){
+        if(ready>0)grids.unshift(grids.splice(ready,1)[0]);
+        cancel();return;
+      }
+      // An old request or a failed download must not block a new landing.
+      const relevant=job=>job?.cell===cell&&Math.abs(job.east-east)<radius&&Math.abs(job.north-north)<radius;
+      if(relevant(pending)||(relevant(failure)&&now<failure.retryAt))return;
+      failure=undefined;
       // Bias expanding grids forward on a climb. Keep the camera inside
       // the new grid even if the user brakes before it arrives.
-      const lead=grid&&grid.cell<cell&&speed>0?radius/2:Math.min(speed,radius/2);
-      pending=true;worker.postMessage({type:'walk',east:Math.round(east+lead*dx),north:Math.round(north+lead*dy),cell});
+      const expanding=grids[0]?.cell<cell&&speed>0;
+      const lead=landing?0:expanding?radius/2:Math.min(speed,radius/2);
+      pending={type:'walk',id:++sequence,east:Math.round(east+lead*dx),north:Math.round(north+lead*dy),cell};
+      worker??=startWorker();
+      worker.postMessage(pending);
     },
-    sample:(east,north)=>obstacleAt(grid,east,north),
-    get error(){return error;},
-    dispose(){worker.terminate();},
+    sample(east,north){
+      // Prefer precise street geometry even if a coarser grid completed later.
+      let bestCell=Infinity,value;
+      for(const grid of grids){
+        if(grid.cell>=bestCell)continue;
+        const sample=obstacleAt(grid,east,north);
+        if(sample===undefined)continue;
+        if(grid.cell===.25)return sample;
+        bestCell=grid.cell;value=sample;
+      }
+      return value;
+    },
+    get error(){return failure?.message||'';},
+    suspend,
+    dispose(){suspend();grids.length=0;},
   };
 }

@@ -111,9 +111,10 @@ async function colorsFor(tile,buffer,signal) {
   if(cache)try{await cache.put(cacheKey,new Response(JSON.stringify(colors)));const keys=await cache.keys();for(const key of keys.slice(0,Math.max(0,keys.length-128)))await cache.delete(key);}catch{}
   return {colors,cached:false,facades:facades?.parts,customHouses:facades?.edited.size};
 }
-async function walkGrid(east,north,cell){
+let walkRequest;
+async function walkGrid(east,north,cell,signal){
   const {walkRegion,walkVertex,createWalkGrid}=await import('./walk-surface.js');
-  const region=walkRegion(east,north,cell),signal=AbortSignal.timeout(30000);
+  const region=walkRegion(east,north,cell);
   const {tiles,groups}=await discover((region.bounds[0]+region.bounds[2])/2,(region.bounds[1]+region.bounds[3])/2,null,signal,[region],{houses:SOURCES.houses});
   if(groups[0].error)throw Error(groups[0].error);
   const surface=createWalkGrid(east,north,cell);
@@ -121,7 +122,9 @@ async function walkGrid(east,north,cell){
   // tiles while we still need their geometry to stand on or turn in place.
   async function processTiles(){
     while(tiles.length){
+      signal.throwIfAborted();
       const tile=tiles.pop(),buffer=await response(tile.url,signal,16*1024*1024);
+      signal.throwIfAborted();
       const vertices=new WeakMap();
       function project(p){
         if(!vertices.has(p))vertices.set(p,walkVertex(p));
@@ -147,11 +150,22 @@ self.onmessage=async({data})=>{
     }catch(error){self.postMessage({type:'facades',id,refresh,error:error.message});}
     return;
   }
+  if(data.type==='cancelWalk'){walkRequest?.abort();return;}
   if(data.type==='walk'){
+    // A landing supersedes outstanding tile fetches. Keep the worker's
+    // hierarchy and decoder warm for the replacement request.
+    walkRequest?.abort();
+    const controller=walkRequest=new AbortController();
+    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(30000)]);
     try{
-      const grid=await walkGrid(data.east,data.north,data.cell);
-      self.postMessage({type:'walk',grid},[grid.heights.buffer]);
-    }catch(error){self.postMessage({type:'walk',error:error.message});}
+      const grid=await walkGrid(data.east,data.north,data.cell,signal);
+      if(!controller.signal.aborted)self.postMessage({type:'walk',id:data.id,grid},[grid.heights.buffer]);
+    }catch(error){
+      if(!controller.signal.aborted)self.postMessage({type:'walk',id:data.id,error:error.message});
+    }finally{
+      controller.abort();
+      if(walkRequest===controller)walkRequest=undefined;
+    }
     return;
   }
   if(data.type==='extract') {
