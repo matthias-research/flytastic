@@ -10,6 +10,8 @@ import {createOsmOverlay} from './osm.js';
 import {createHouseBatch} from '../house-overrides.js';
 import {createHouseNumbers} from '../house-numbers.js';
 import {createLabelVisibility} from './label-visibility.js';
+import {scenePixelRatio} from '../rendering.js';
+import {createSkyBox,loadSky} from './sky.js';
 
 let cesiumReady;
 function loadCesium() {
@@ -64,7 +66,7 @@ function createWalkLabels(C,scene){
   };
 }
 
-export function createRenderer({canvas,host,credits}) {
+export function createRenderer({canvas,host,credits,rendering,loop}) {
   let C,viewer,loading=0,lastGlCheck=0,glError=0,renderError='',providerErrors=0;
   let groundSampler,surfaceProvider,base,flattened;
   let snowMaterial,osm,houseNumbers,labelVisibility,walkLabels;
@@ -73,6 +75,7 @@ export function createRenderer({canvas,host,credits}) {
   let flightRadius=800,treeRadius=100;
   let houseAppearance={lights:1,ambient:1,walls:'#e9e7e2'};
   let occlusion,materialDetail=true;
+  let terrainRevision=0;
   let walking=false;
   // Walk uses bare ground so baked tree canopies and roofs cannot lift the camera.
   const groundOnly=()=>walking||(detailEnabled?(!detailSurface||!flightControlled):flattened);
@@ -112,13 +115,18 @@ export function createRenderer({canvas,host,credits}) {
         baseLayer:false,baseLayerPicker:false,geocoder:false,homeButton:false,sceneModePicker:false,
         navigationHelpButton:false,animation:false,timeline:false,fullscreenButton:false,infoBox:false,selectionIndicator:false,
         creditContainer:credits,useDefaultRenderLoop:false,shouldAnimate:false,
-        useBrowserRecommendedResolution:false,msaaSamples:4,
-        contextOptions:{webgl:{alpha:false,antialias:true}},showRenderLoopErrors:false,
+        useBrowserRecommendedResolution:false,msaaSamples:rendering.antialiasing?4:1,
+        contextOptions:{webgl:{alpha:false,antialias:rendering.antialiasing}},showRenderLoopErrors:false,
         skyBox:false,skyAtmosphere:false,
       });
       viewer.scene.screenSpaceCameraController.enableInputs=false;
-      occlusion=configureAmbientOcclusion(C,viewer,{enabled:new URLSearchParams(location.search).get('ao')!=='0'});
+      occlusion=configureAmbientOcclusion(C,viewer,{enabled:rendering.ao});
       viewer.scene.backgroundColor=new C.Color(.56,.68,.73,1);
+      loadSky(image=>{
+        if(disposed)return;
+        viewer.scene.skyBox=createSkyBox(C,viewer.scene.context,image);
+        loop.wake();
+      });
       viewer.scene.globe.baseColor=new C.Color(.56,.68,.73,1);
       viewer.scene.globe.depthTestAgainstTerrain=true;
       viewer.scene.globe.maximumScreenSpaceError=2;
@@ -155,23 +163,34 @@ export function createRenderer({canvas,host,credits}) {
       surfaceProvider=flattened?null:withTerrainNormals(C,createSurfaceProvider(C,base));
       viewer.terrainProvider=surfaceProvider??base;
       viewer.terrainProvider.errorEvent.addEventListener(error=>report('Terrain',error));
-      groundSampler=createFlightTerrain(C,viewer,base);
+      groundSampler=createFlightTerrain(C,viewer,base,loop);
       labelVisibility=createLabelVisibility(C,viewer);
-      osm=createOsmOverlay(C,viewer);
+      osm=createOsmOverlay(C,viewer,loop.wake);
     },
+    get needsFrame(){
+      return !viewer.scene.globe.tilesLoaded||viewer.scene._renderRequested||osm.building||
+        viewDetail?.needsFrame||(detailSurface&&detail?.needsFrame);
+    },
+    get terrainRevision(){return terrainRevision;},
+    get routeRevision(){return osm.labelRevision;},
+    updateHouseNumbers(now){
+      if(!houseNumbers)return false;
+      const layer=viewShown?viewDetail:detail,radius=flightControlled?Math.min(flightRadius,300):300;
+      const clips=!viewShown&&detailSurface?detailTerrain?.clips():undefined;
+      houseNumbers.update(now,new Set(layer?.houseParts(radius)),radius,clips);
+      return true;
+    },
+    get houseNumbersChanged(){return houseNumbers?.dirty;},
     setOsm(...options){osm.set(...options);},
     get labelRoutes(){return osm.labelRoutes;},
     get walkLabels(){return walkLabels;},
     setHouseNumbers(enabled){
-      if(enabled)houseNumbers??=createHouseNumbers(C,viewer);
+      if(enabled)houseNumbers??=createHouseNumbers(C,viewer,loop);
       else{houseNumbers?.dispose();houseNumbers=undefined;}
     },
     layoutHouseNumbers(ctx,now,width,height,blocked,limit){
       if(!houseNumbers)return;
-      const layer=viewShown?viewDetail:detail,radius=flightControlled?Math.min(flightRadius,300):300;
-      const parts=new Set(layer?.houseParts(radius));
-      const clips=!viewShown&&detailSurface?detailTerrain?.clips():undefined;
-      return houseNumbers.frame(ctx,now,width,height,blocked,limit,parts,radius,clips);
+      return houseNumbers.frame(ctx,now,width,height,blocked,limit);
     },
     setWinter(enabled,line) {
       snowMaterial.uniforms.snowLine=line;
@@ -188,15 +207,15 @@ export function createRenderer({canvas,host,credits}) {
       detailEnabled=Boolean(enabled);const generation=++detailGeneration;
       detailError='';applyTerrain();
       if(!enabled)return;
-      houseBatch??=createHouseBatch();
+      if(!houseBatch){houseBatch=createHouseBatch();houseBatch.ready.then(loop.wake);}
       houseBatch.highlighted=highlighted;
       Promise.all([import('../near-detail.js'),detailSurface?import('../tile-detail-terrain.js'):null,import('../view-detail.js')]).then(([module,surfaceModule,viewModule])=>{
         if(!disposed&&detailEnabled&&generation===detailGeneration){
           if(surfaceModule){detailTerrain=surfaceModule.createTileDetailTerrain(C,viewer,base,surfaceProvider);applyTerrain();}
-          detail=module.createNearDetail(C,viewer,{houseBatch,terrain:detailTerrain,materialDetail});detail.setHouseAppearance(houseAppearance);detail.setRadius(flightRadius);
-          viewDetail=viewModule.createViewDetail(C,viewer,{houseBatch,enabled:!flightControlled||!detailSurface,materialDetail});viewDetail.setHouseAppearance(houseAppearance);viewDetail.setRadius(flightControlled?flightRadius:0);
+          detail=module.createNearDetail(C,viewer,{houseBatch,terrain:detailTerrain,materialDetail,loop});detail.setHouseAppearance(houseAppearance);detail.setRadius(flightRadius);
+          viewDetail=viewModule.createViewDetail(C,viewer,{houseBatch,enabled:!flightControlled||!detailSurface,materialDetail,loop});viewDetail.setHouseAppearance(houseAppearance);viewDetail.setRadius(flightControlled?flightRadius:0);
         }
-      }).catch(e=>{if(generation===detailGeneration)detailError=e.message;});
+      }).catch(e=>{if(generation===detailGeneration)detailError=e.message;}).finally(loop.wake);
     },
     setFlightControlled(value,walk=false){
       if(flightControlled===Boolean(value)&&walking===walk)return;
@@ -207,8 +226,10 @@ export function createRenderer({canvas,host,credits}) {
     setHouseAppearance(settings) {houseAppearance={...houseAppearance,...settings};detail?.setHouseAppearance(houseAppearance);viewDetail?.setHouseAppearance(houseAppearance);},
     setMaterialDetail(enabled){materialDetail=Boolean(enabled);detail?.setMaterialDetail(materialDetail);viewDetail?.setMaterialDetail(materialDetail);},
     setAmbientOcclusion(enabled){occlusion?.setEnabled(enabled);},
+    setAntialiasing(enabled){viewer.scene.msaaSamples=enabled?4:1;},
     get ambientOcclusion(){return occlusion?.status;},
     highlightHouse(triangles) {
+      loop.wake();
       viewer.entities.removeById('selected-house');
       for(const entity of [...viewer.entities.values])if(entity.id.startsWith('selected-house:'))viewer.entities.remove(entity);
       if(!triangles)return;
@@ -219,6 +240,7 @@ export function createRenderer({canvas,host,credits}) {
       let i=0;for(const edge of edges.values())if(edge.normals.length===1||edge.normals.some(n=>Math.abs(C.Cartesian3.dot(n,edge.normals[0]))<.99))viewer.entities.add({id:`selected-house:${i++}`,polyline:{positions:[edge.p,edge.q].map(p=>new C.Cartesian3(...p)),width:4,material:C.Color.YELLOW,arcType:C.ArcType.NONE}});
     },
     highlightChanges(keys){
+      loop.wake();
       highlighted=keys;
       if(houseBatch)houseBatch.highlighted=keys;
     },
@@ -253,7 +275,7 @@ export function createRenderer({canvas,host,credits}) {
       return [east/1000,point.height/1000,-north/1000];
     },
     frame(state,now) {
-      viewer.resolutionScale=Math.min(devicePixelRatio,2)/devicePixelRatio;
+      viewer.resolutionScale=scenePixelRatio(devicePixelRatio,rendering.reducedResolution)/devicePixelRatio;
       viewer.resize();
       const [east,height,negativeNorth]=state.eye,north=-negativeNorth;
       const [lon,lat]=swissToWgs(east*1000,north*1000);
@@ -261,6 +283,7 @@ export function createRenderer({canvas,host,credits}) {
       const heading=Math.atan2((ahead[0]-lon)*Math.cos(lat*Math.PI/180),ahead[1]-lat);
       viewer.camera.setView({destination:C.Cartesian3.fromDegrees(lon,lat,height*1000),orientation:{heading,pitch:state.pitch,roll:state.roll}});
       const aspect=viewer.canvas.clientWidth/Math.max(1,viewer.canvas.clientHeight);
+      viewer.scene.skyBox?.setView(state,aspect);
       viewer.camera.frustum.fov=aspect>1?2*Math.atan(Math.tan(Math.PI/6)*aspect):Math.PI/3;
       viewer.camera.frustum.near=state.near??30;viewer.camera.frustum.far=100000;
       groundSampler.update(now);
@@ -271,10 +294,11 @@ export function createRenderer({canvas,host,credits}) {
         const showView=(!flightControlled||!detailSurface)&&Boolean(viewDetail?.ready);
         if(showView!==viewShown){viewShown=showView;detail.setVisible(!showView);viewDetail?.setVisible(showView);}
       }catch(e){detailError=e.message;detail.dispose();detail=undefined;viewDetail?.dispose();viewDetail=undefined;viewShown=false;detailTerrain?.dispose();detailTerrain=undefined;}
-      const osmStatus=osm.frame();
+      const osmStatus=osm.frame(state,terrainRevision);
       if(state.walking&&detailEnabled)walkLabels??=createWalkLabels(C,viewer.scene);
       else if(walkLabels){walkLabels.dispose();walkLabels=undefined;}
       viewer.render();
+      if(labelVisibility.terrainChanged())terrainRevision++;
       const gl=viewer.canvas.getContext('webgl2');
       // getError can wait for all pending GPU uploads. Poll again after flight.
       if(gl&&!flightControlled&&now-lastGlCheck>1000){glError=gl.getError();lastGlCheck=now;}
@@ -285,6 +309,7 @@ export function createRenderer({canvas,host,credits}) {
     diagnostics() {
       const gl=viewer.canvas.getContext('webgl2'),ext=gl?.getExtension('WEBGL_debug_renderer_info');
       return {gpu:ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):gl?.getParameter(gl.RENDERER),width:viewer.canvas.width,height:viewer.canvas.height,
+        msaaSamples:viewer.scene.msaaSamples,
         camera:Object.fromEntries(['position','direction','up'].map(key=>{const p=viewer.camera[`${key}WC`];return [key,[p.x,p.y,p.z]];})),
         version:C.VERSION,terrain:groundOnly()?'swissALTI3D ground':'swissSURFACE3D roofs and canopies',imagery:'SWISSIMAGE',fovDegrees:60,nearDetail:(!flightControlled||!detailSurface)&&viewDetail?viewDetail.status:detail?.status};
     },

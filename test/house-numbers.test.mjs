@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {gzipSync,gunzipSync} from 'node:zlib';
 import {setTimeout} from 'node:timers/promises';
-import {roofMetadata,numberPositions,createAddressCache,createAddressSpatialIndex,pickAddressRoof} from '../public/house-numbers.js';
+import {roofMetadata,numberPositions,createAddressCache,createAddressSpatialIndex,pickAddressRoof,createHouseNumbers} from '../public/house-numbers.js';
 import {wgsToSwiss} from '../public/swiss-coordinates.js';
 
 function roof(overrides={}){
@@ -95,4 +95,26 @@ test('legacy address fallback requires a hit on a loaded building, respects know
   delete properties.DACH_MAX;
   assert.equal(pickAddressRoof(C,scene,new Set(),excluded,address),undefined,'Trees, terrain and unloaded parts do not qualify');
   hit=undefined;assert.equal(pickAddressRoof(C,scene,parts,excluded,address),undefined);
+});
+
+test('legacy entrance misses stop raycasting until visible building parts change',async t=>{
+  const C=await import('cesium'),longitude=8.723,latitude=47.24;
+  const [x,y]=wgsToSwiss(longitude,latitude);
+  const properties={Longitude:longitude,Latitude:latitude};
+  const part=()=>({featuresLength:1,getFeature:()=>({getProperty:k=>properties[k]})});
+  const camera={positionWC:C.Cartesian3.fromDegrees(longitude,latitude,550)};
+  let rays=0;
+  const scene={primitives:{add:()=>({}),remove(){}},pickFromRay(){rays++;}};
+  const data=Object.fromEntries(Array.from({length:5},(_,i)=>[i+1,[[String(i),x+i,y]]]));
+  t.mock.method(globalThis,'fetch',async()=>Response.json(data));
+  const loaded=Promise.withResolvers();
+  const layer=createHouseNumbers({...C,LabelCollection:class{}},{scene,camera},{wake:loaded.resolve,wakeAt(){}});
+  t.after(()=>layer.dispose());
+  const first=part(),update=(now,p=first)=>layer.update(now,new Set([p]),300);
+  update(0);await loaded.promise;
+  update(200);assert.equal(rays,4);
+  update(250);assert.equal(rays,4);
+  update(400);assert.equal(rays,5);
+  update(5000);update(10000);assert.equal(rays,5,'A stable view should not poll missed entrances');
+  update(11000,part());assert.equal(rays,9,'Replacing a tile with the same part count invalidates misses');
 });

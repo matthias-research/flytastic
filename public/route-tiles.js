@@ -14,14 +14,14 @@ export function selectRouteTiles(index,view,layers,limit=49){
   }).slice(0,limit).map(([key])=>key);
 }
 
-export function createRouteTileStore(fetcher=fetch){
+export function createRouteTileStore(fetcher=fetch,onChange){
   let index,indexRequest,desired=[],signature='',active=true,revision=0,error='',committed=[];
   const cache=new Map(),pending=new Map(),failed=new Set();
   function commit(){
     if(desired.some(key=>!cache.has(key)&&!failed.has(key)))return;
     const unique=new Map();
     for(const key of desired)for(const way of cache.get(key)?.ways??[])unique.set(way.id,way);
-    committed=[...unique.values()];revision++;
+    committed=[...unique.values()];revision++;onChange?.();
     // Keep a small decoded cache for turns and backtracking.
     for(const key of cache.keys())if(cache.size>64&&!desired.includes(key))cache.delete(key);
   }
@@ -55,7 +55,8 @@ export function createRouteTileStore(fetcher=fetch){
             const data=await response.json();
             if(data.format!=='flytastic-route-index-v1'||data.step!==.1||!data.tiles)throw Error('Invalid route index');
             if(!controller.signal.aborted)index=data;
-          }).catch(reason=>{if(!controller.signal.aborted)error=reason.message;});
+          }).catch(reason=>{if(!controller.signal.aborted)error=reason.message;})
+            .finally(()=>{if(!controller.signal.aborted)onChange?.();});
         }
         return;
       }
@@ -67,6 +68,7 @@ export function createRouteTileStore(fetcher=fetch){
       }
       pump();
     },
+    get indexed(){return Boolean(index);},
     retry(){failed.clear();error='';if(!index)indexRequest=undefined;signature='';},
     get state(){return {ways:committed,revision,error,loading:!error&&(!index||desired.some(key=>!cache.has(key)&&!failed.has(key)))};},
     clear(){active=false;indexRequest?.abort();indexRequest=undefined;for(const controller of pending.values())controller.abort();pending.clear();desired=[];signature='';committed=[];failed.clear();error='';revision++;},

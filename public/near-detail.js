@@ -109,7 +109,7 @@ const leaves=content=>content.innerContents?.length?content.innerContents.flatMa
 
 // This adapter owns every request, worker, primitive, callback and Blob it adds.
 // It never changes Cesium prototypes or the global request scheduler.
-export function createNearDetail(C,viewer,{houseBatch,workerFactory=()=>new Worker(new URL('./near-detail-worker.js',import.meta.url),{type:'module',credentials:'same-origin'}),warmupFactory=createDetailShaderWarmup,terrain,excludeHouse,materialDetail=true}={}) {
+export function createNearDetail(C,viewer,{houseBatch,workerFactory=()=>new Worker(new URL('./near-detail-worker.js',import.meta.url),{type:'module',credentials:'same-origin'}),warmupFactory=createDetailShaderWarmup,terrain,excludeHouse,materialDetail=true,loop}={}) {
   const entries=new Map(),failed=new Map();
   const appearance={lights:1,ambient:1,walls:'#e9e7e2'};
   let visible=true,cameraRadius=0;
@@ -150,6 +150,7 @@ export function createNearDetail(C,viewer,{houseBatch,workerFactory=()=>new Work
     worker.onerror=event=>{fail(event.message||'Near-ground worker unavailable');stop();cooldown=performance.now()+30000;};
     worker.onmessage=({data})=>{
       if(disposed)return;
+      loop?.wake();
       if(data.type==='facades'){
         const entry=busy?.id===data.id?busy:[...entries.values()].find(e=>e.id===data.id);
         if(entry)applyFacades(entry,data);
@@ -324,6 +325,15 @@ export function createNearDetail(C,viewer,{houseBatch,workerFactory=()=>new Work
           entry.terrainReady=allowed;entry.shader.setUniform('u_age',allowed?(now-entry.born)/1000:0);
         }
       }
+    },
+    get needsFrame(){
+      if(!active||!visible)return false;
+      const now=performance.now();
+      for(const retry of failed.values())loop?.wakeAt(retry);
+      if(cooldown>now&&selected.length>entries.size)loop?.wakeAt(cooldown);
+      if(terrain?.selectionKey&&terrain.selectionKey!==requestedGroupKey)loop?.wakeAt(nextSelect);
+      for(const e of entries.values())if(!e.ready||e.gpuPending?.size||e.terrainReady&&now-e.born<450)return true;
+      return Boolean(busy||selecting);
     },
     get status(){const terrainStatus=terrain?.status;return {enabled:true,active,mode:'flight',radius:cameraRadius||DETAIL.radius,clearance,residentTiles:entries.size,readyTiles:[...entries.values()].filter(e=>e.ready&&e.terrainReady&&!e.gpuPending?.size).length,
       houses:[...entries.values()].filter(e=>e.ready&&e.terrainReady&&!e.gpuPending?.size&&e.tile.kind==='houses').length,trees:[...entries.values()].filter(e=>e.ready&&e.terrainReady&&!e.gpuPending?.size&&e.tile.kind==='trees').length,

@@ -3,7 +3,7 @@ import { clamp,MIN_PITCH,MAX_PITCH,FLIGHT_HEIGHT,heightAtPosition,heightPosition
 
 export function configureFlightControls({activate,brake,setHeight,setPitch}) {
   const byId=id=>document.getElementById(id),pad=byId('flight-pad'),stick=byId('flight-stick');
-  let pointer,x=0,y=0,enabled=false;
+  let pointer,x=0,y=0,enabled=false,last;
   const range=element=>element.getBoundingClientRect().height*44/144;
   function vertical(id,min,max,step,pageStep,setValue,format) {
     const element=byId(`flight-${id}-pad`),knob=byId(`flight-${id}-stick`);let held,value=min,rising=false;
@@ -72,8 +72,12 @@ export function configureFlightControls({activate,brake,setHeight,setPitch}) {
       return {x,y,held:pointer!==undefined,raising:height.rising};
     },
     render(status) {
-      stick.style.transform=`translate(-50%,-50%) translate(${status.x*range(pad)}px,${-status.y*range(pad)*2}px)`;
+      if(last&&last.x===status.x&&last.y===status.y&&last.pitch===status.pitch&&last.clearance===status.clearance)return;
+      last=status;
+      const travel=range(pad);
+      stick.style.transform=`translate(-50%,-50%) translate(${status.x*travel}px,${-status.y*travel*2}px)`;
       height.render(status.clearance);pitch.render(clamp(status.pitch,MIN_PITCH,MAX_PITCH)*180/Math.PI);
     },
+    resize(){last=undefined;},
   };
 }

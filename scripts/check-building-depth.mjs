@@ -21,7 +21,11 @@ try{
   assert.equal(await page.evaluate(()=>window.flytastic.ambientOcclusion.enabled),true);
   assert.equal(await page.evaluate(()=>window.flytastic.ambientOcclusion.depthCorrected),true);
   const samples=[];
-  async function option(id,enabled){await page.click('#view-menu');await page.locator('#'+id).setChecked(enabled);await page.click('#view-menu');await page.waitForTimeout(600);}
+  async function option(id,enabled){
+    await page.click('#view-menu');
+    if(!await page.locator('#debug-panel').evaluate(el=>el.open))await page.click('#debug-panel > summary');
+    await page.locator('#'+id).setChecked(enabled);await page.click('#view-menu');await page.waitForTimeout(600);
+  }
   for(const enabled of [false,true,false,true]){
     await option('ambient-occlusion',enabled);await page.waitForFunction(enabled=>window.flytastic.ambientOcclusion.enabled===enabled,enabled);
     const frames=await page.evaluate(async()=>{const frames=[];let last;await new Promise(resolve=>{const start=performance.now();function tick(now){if(last)frames.push(now-last);last=now;if(now-start>1800)resolve();else requestAnimationFrame(tick);}requestAnimationFrame(tick);});frames.sort((a,b)=>a-b);return {median:frames[Math.floor(frames.length*.5)],p95:frames[Math.floor(frames.length*.95)]};});

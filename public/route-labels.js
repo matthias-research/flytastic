@@ -148,8 +148,12 @@ function draw(ctx,pixel,item){
 
 export function createRouteLabels(renderer){
   const pins=new Map();
-  let active=[],next=0;
-  return function frame(ctx,state,now,width,height,blocked,limit,clearance=0){
+  let active=[],next=0,deferred=false;
+  // Finish a throttled search once after motion stops, then keep the result.
+  frame.due=now=>deferred&&now>=next;
+  return frame;
+  function frame(ctx,state,now,width,height,blocked,limit,clearance=0){
+    deferred=false;
     const groups=renderer.labelRoutes;
     if(!groups?.length){pins.clear();active=[];return [];}
     ctx.save();routeStyle(ctx);
@@ -186,7 +190,8 @@ export function createRouteLabels(renderer){
       if(changed){retained.set(name,item);pins.delete(name);continue;}
       if(shown.length<cap)display(item,a);
     }
-    if(pins.size<cap&&(now>=next||changed||recenter.size)){
+    deferred=pins.size<cap&&now<next&&!changed&&!recenter.size;
+    if(pins.size<cap&&!deferred){
       next=now+160;
       const [x,h,z]=state.eye;
       // At a shallow pitch the centre ray can hit a distant mountain. Use

@@ -29,15 +29,16 @@ function lineMaterial(C,style,opacity){
 
 // Nearby national route tiles. Cesium builds geometry asynchronously. Limit
 // the number of positions handed to its workers in any one animation frame.
-export function createOsmOverlay(C,viewer){
+export function createOsmOverlay(C,viewer,wake){
   const groups=osmLayers.map(style=>({style,ways:[],next:0,batches:[],enabled:false}));
-  const tiles=createRouteTileStore();
+  const tiles=createRouteTileStore(fetch,wake);
+  let lastView,labelRevision=0,building=false;
   let loaded=false,opacity=0,error='',revision=-1,selected=[];
   function clearGeometry(){
     loaded=false;
     for(const group of groups){
       for(const batch of group.batches)viewer.scene.groundPrimitives.remove(batch);
-      group.batches=[];group.ways=[];group.next=0;group.routes=undefined;
+      group.batches=[];group.ways=[];group.next=0;group.routes=undefined;group.ready=false;
     }
   }
   function clear(){tiles.clear();clearGeometry();revision=-1;}
@@ -51,11 +52,17 @@ export function createOsmOverlay(C,viewer){
     if(hit){const target=C.Cartographic.fromCartesian(hit);result.targetLongitude=C.Math.toDegrees(target.longitude);result.targetLatitude=C.Math.toDegrees(target.latitude);}
     return result;
   }
-  function refresh(){
-    tiles.update(view(),selected);
+  function refresh(pose,terrainRevision){
+    const canvas=viewer.scene.canvas;
+    // The initial update starts the index download. Select tiles once it arrives.
+    const key=[...pose.eye,pose.yaw,pose.pitch,pose.roll,pose.near,canvas.clientWidth,canvas.clientHeight,terrainRevision,tiles.indexed].join('/');
+    if(lastView!==key){
+      tiles.update(view(),selected);
+      lastView=key;
+    }
     const state=tiles.state;error=state.error;
     if(revision!==state.revision){
-      revision=state.revision;clearGeometry();
+      revision=state.revision;clearGeometry();labelRevision++;
       const lookup=new Map(groups.map(g=>[g.style.id,g]));
       for(const way of state.ways){
         for(const id of way.layers??[osmLayer(way.tags)])lookup.get(id)?.ways.push(way);
@@ -79,12 +86,15 @@ export function createOsmOverlay(C,viewer){
     })));
   }
   return {
+    get building(){return building;},
+    get labelRevision(){return labelRevision;},
     get labelRoutes(){
       if(!loaded||!opacity)return [];
       return groups.filter(g=>g.enabled&&g.names&&g.next===g.ways.length&&g.batches.every(b=>b.ready))
         .map(g=>g.routes??=buildLabelRoutes(g.style.id,g.ways));
     },
     set(layers,alpha,streetNames,tunnelNames){
+      lastView=undefined;labelRevision++;
       opacity=alpha;error='';selected=layers;if(tiles.state.error)tiles.retry();
       for(const group of groups){
         group.enabled=layers.includes(group.style.id);
@@ -97,18 +107,22 @@ export function createOsmOverlay(C,viewer){
       if(!layers.length)clear();
       else if(!C.GroundPolylinePrimitive.isSupported(viewer.scene))fail(Error('Ground polylines unavailable'));
     },
-    frame(){
+    frame(pose,terrainRevision){
       let pending=0,count=0,next,loading=false;
-      if(selected.length&&opacity>0)try{loading=refresh();}catch(reason){fail(reason);}
+      if(selected.length&&opacity>0)try{loading=refresh(pose,terrainRevision);}catch(reason){fail(reason);}
       if(loaded&&opacity>0){
         for(const group of groups)if(group.enabled){
-          for(const batch of group.batches)if(!batch.ready)pending++;
           count+=group.next;
+          if(group.ready)continue;
+          const before=pending;
+          for(const batch of group.batches)if(!batch.ready)pending++;
           if(group.next<group.ways.length)next??=group;
+          else if(pending===before){group.ready=true;labelRevision++;}
         }
         if(next&&pending<2)try{addBatch(next);}catch(e){fail(e);}
       }
-      return {loading:!error&&Boolean(loading||next||pending),error,count,opacity};
+      building=loaded&&Boolean(next||pending);
+      return {loading:!error&&Boolean(loading||building),error,count,opacity};
     },
     dispose:clear,
   };

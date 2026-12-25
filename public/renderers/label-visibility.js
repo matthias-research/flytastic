@@ -2,6 +2,20 @@
 // mesh once in small slices. Never transfer Cesium's own vertex buffers.
 export function createLabelVisibility(C,viewer){
   let worker,failed=false,reply,serial=0,previous=new Map();
+  // A tile can gain a finer mesh without changing the load queue length.
+  const rendered=[];
+  function terrainChanged(){
+    const tiles=viewer.scene.globe._surface?._tilesRenderedThisFrame;
+    if(!tiles)return true;
+    let i=0,changed=rendered.length!==tiles.size;
+    for(const tile of tiles){
+      const mesh=tile.data?.renderedMesh;
+      if(rendered[i]!==mesh){changed=true;rendered[i]=mesh;}
+      i++;
+    }
+    rendered.length=i;
+    return changed;
+  }
   const xyz=p=>[p.x,p.y,p.z];
   function dispose(){
     worker?.terminate();worker=undefined;previous.clear();reply=undefined;
@@ -58,5 +72,5 @@ export function createLabelVisibility(C,viewer){
       return reply;
     }catch{fallback();}
   }
-  return {check,dispose};
+  return {check,dispose,terrainChanged};
 }

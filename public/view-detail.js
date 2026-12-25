@@ -11,7 +11,7 @@ const partsOf=content=>content.innerContents?.length?content.innerContents.flatM
 // synchronously (up to tens of thousands here). For these explicit Swiss
 // hierarchies, let Cesium create one level at a time as it traverses the view.
 // Only these two instances are adapted. The shader clips the exact radius.
-export function streamHierarchy(C,tileset,inRadius,clock=()=>performance.now()){
+export function streamHierarchy(C,tileset,inRadius,clock=()=>performance.now(),onExpand){
   const load=tileset.loadTileset,remaining=new WeakMap();
   let budget=1;
   function visibility(frameState,mask){
@@ -21,6 +21,7 @@ export function streamHierarchy(C,tileset,inRadius,clock=()=>performance.now()){
       const start=clock(),{resource,asset,children}=remaining.get(this);
       remaining.delete(this);
       for(const root of children)tileset.loadTileset(resource,{asset,root},this);
+      onExpand?.();
       budget-=clock()-start;
     }
     return result;
@@ -40,14 +41,14 @@ export function streamHierarchy(C,tileset,inRadius,clock=()=>performance.now()){
   return ()=>{budget=1;};
 }
 
-export function createViewDetail(C,viewer,{houseBatch,enabled=true,materialDetail=true}={}){
+export function createViewDetail(C,viewer,{houseBatch,enabled=true,materialDetail=true,loop}={}){
   const entries=new Map(),roots=[],appearance={lights:1,ambient:1,walls:'#e9e7e2'};
   const warmup=createDetailShaderWarmup(C,viewer);
   let disposed=false,visible=false,worker,busy,job=0,frameNumber=0,failures=0,completed=0,cached=0,error='',retryAt=0,radius=0;
   // A missing optional module must not prevent either source tileset loading.
   let treeDetail,requestTrees=new URLSearchParams(globalThis.location?.search).get('treeDetail')!=='0';
   if(requestTrees)import('./tree-detail.js').then(({createTreeDetail})=>{
-    if(!disposed)treeDetail=createTreeDetail(C,viewer,warmup);
+    if(!disposed){treeDetail=createTreeDetail(C,viewer,warmup);loop?.wake();}
   }).catch(error=>{
     requestTrees=false;
     console.warn('Keeping source trees:',error.message);
@@ -69,6 +70,7 @@ export function createViewDetail(C,viewer,{houseBatch,enabled=true,materialDetai
       worker=new Worker(new URL('./near-detail-worker.js',import.meta.url),{type:'module',credentials:'same-origin'});
       worker.onmessage=({data})=>{
         if(disposed)return;
+        loop?.wake();
         if(data.type==='facades'){
           for(const entry of entries.values())if(entry.id===data.id)applyFacades(entry,data);
           return;
@@ -82,8 +84,8 @@ export function createViewDetail(C,viewer,{houseBatch,enabled=true,materialDetai
         if(data.trees?.some(Boolean)){entry.trees=data.trees;entry.treeColors=data.colors.map(rgb=>Uint8Array.from(rgb));}
         entry.colors=data.colors;applyFacades(entry,data);entry.part=0;entry.feature=0;completed++;if(data.cached)cached++;
       };
-      worker.onerror=()=>{failures++;worker?.terminate();worker=undefined;if(busy)busy.loading=false;busy=undefined;retryAt=performance.now()+30000;};
-    }catch{retryAt=performance.now()+30000;}
+      worker.onerror=()=>{failures++;worker?.terminate();worker=undefined;if(busy)busy.loading=false;busy=undefined;retryAt=performance.now()+30000;loop?.wakeAt(retryAt);};
+    }catch{retryAt=performance.now()+30000;loop?.wakeAt(retryAt);}
   }
   async function load(kind,url){
     const shader=shaderFor(kind),ibl=new C.ImageBasedLighting({imageBasedLightingFactor:new C.Cartesian2(0,0)});
@@ -98,7 +100,7 @@ export function createViewDetail(C,viewer,{houseBatch,enabled=true,materialDetai
         colorBlendMode:C.Cesium3DTileColorBlendMode.HIGHLIGHT,shadows:C.ShadowMode.DISABLED,show:enabled,
       });
       if(disposed){tileset.destroy();return;}
-      root.beginFrame=streamHierarchy(C,tileset,inRadius);
+      root.beginFrame=streamHierarchy(C,tileset,inRadius,undefined,loop?.wake);
       if(kind==='houses')tileset.loadTileset(tileset.resource,{asset:tileset.asset,root:supplementalBuildings()},tileset.root);
       root.tileset=tileset;
       root.removeLoad=tileset.tileLoad.addEventListener(tile=>{
@@ -121,6 +123,7 @@ export function createViewDetail(C,viewer,{houseBatch,enabled=true,materialDetai
       root.removeFailure=tileset.tileFailed.addEventListener(e=>{failures++;console.warn('Scenery tile unavailable:',e.message);});
       viewer.scene.primitives.add(tileset);
     }catch(e){if(!disposed){error=e.message;failures++;}}
+    finally{if(!disposed)loop?.wake();}
   }
   for(const [kind,url] of Object.entries(SOURCES))load(kind,url);
   return {
@@ -184,6 +187,16 @@ export function createViewDetail(C,viewer,{houseBatch,enabled=true,materialDetai
         if(next){busy=next;next.loading=true;next.id=++job;worker.postMessage({type:'prepare',id:next.id,tile:next.tile,colorsOnly:true,
           treeDetail:requestTrees&&next.tile.kind==='trees'});}
       }
+    },
+    get needsFrame(){
+      if(!enabled)return false;
+      if(roots.some(r=>r.tileset?.show&&!r.tileset.tilesLoaded)||treeDetail?.pending)return true;
+      if(warmup.status.mode==='parallel'&&warmup.status.pending)return true;
+      for(const e of entries.values()){
+        if(e.colors)return true;
+        if(!e.ready&&e.visibleFrame===frameNumber&&e.retryAt>performance.now())loop?.wakeAt(e.retryAt);
+      }
+      return false;
     },
     get ready(){return enabled&&roots.length===2&&roots.every(r=>r.tileset)&&[...entries].some(([tile,e])=>inRadius(tile)&&e.ready&&e.gpuReady&&e.visibleFrame>=frameNumber-2);},
     get status(){

@@ -3,24 +3,55 @@ import { perspective, view } from '../math.js';
 import { LEVELS, selectTiles, coverageIndex } from '../lod.js';
 import { snowGLSL } from '../snow.js';
 import { projectLabel } from '../overlay-layout.js';
+import {scenePixelRatio} from '../rendering.js';
+import {loadSky,skyFragment,skyRays} from './sky.js';
 
 // Original Flytastic data and rendering only.
-export function createRenderer({canvas}) {
-const gl=canvas.getContext('webgl2',{antialias:true,alpha:false});
+export function createRenderer({canvas,rendering,loop}) {
+const gl=canvas.getContext('webgl2',{antialias:rendering.antialiasing,alpha:false});
 let state,terrain,packs,queue=[],active=0,generation=0,lastCell='',triangles=0,failure='';
 const tiles=new Map(),coverage=new Map(),desired=new Set(),pending=new Set();
-let geometryWorker,geometryBusy=null,geometryJobs=[],geometrySignature='',geometryAnchor='';
+let geometryWorker,geometryBusy=null,geometryJobs=[],jobSignature='',geometrySignature='',geometryAnchor='';
 let geometryId=0,splitVertices=0,geometrySpacing=0,geometryBroken=false;
 let geometryUpload=null,textureRevision=0;
 const textureUploads=[],tileRequests=new Map(),tileRetries=new Map();
 let nextTileRetry=Infinity,lastGlCheck=0,glError=0,disposed=false;
 let winter=false,snowLine=1600,snowEnabledLocation,snowLineLocation;
+let sky;
 const anchor=()=>{
   return [Math.floor(state.eye[0]),Math.floor(state.eye[1]*2),Math.floor(-state.eye[2])].join('/');
 };
 function shader(type,source) {
   const s=gl.createShader(type); gl.shaderSource(s,source); gl.compileShader(s);
   if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s;
+}
+function createSky(image){
+  const program=gl.createProgram(),texture=gl.createTexture(),rays=new Float32Array(9);
+  gl.attachShader(program,shader(gl.VERTEX_SHADER,`#version 300 es
+    out vec2 v_textureCoordinates;
+    void main(){
+      v_textureCoordinates=vec2(gl_VertexID==1?2.:0.,gl_VertexID==2?2.:0.);
+      gl_Position=vec4(v_textureCoordinates*2.-1.,0.,1.);
+    }`));
+  gl.attachShader(program,shader(gl.FRAGMENT_SHADER,`#version 300 es
+    precision highp float;
+    out vec4 out_FragColor;
+    ${skyFragment}`));
+  gl.linkProgram(program);
+  if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+  const matrix=gl.getUniformLocation(program,'u_skyRays');
+  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,texture);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  return {
+    draw(camera,aspect){
+      if(!skyRays(camera,aspect,rays))return;
+      gl.useProgram(program);gl.uniformMatrix3fv(matrix,false,rays);
+      gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,texture);
+      gl.bindVertexArray(null);gl.depthMask(false);gl.drawArrays(gl.TRIANGLES,0,3);gl.depthMask(true);
+    },
+    dispose(){gl.deleteTexture(texture);gl.deleteProgram(program);},
+  };
 }
 function program() {
   const p=gl.createProgram();
@@ -88,17 +119,16 @@ function installMesh(tile, mesh, markCoverage=true) {
 }
 function updateGeometry() {
   if(geometryBroken || geometryBusy || geometryUpload || !geometryJobs.length) return;
-  const signature=geometryJobs.map(j=>j.key).sort().join(','), currentAnchor=anchor();
-  if(signature===geometrySignature && currentAnchor===geometryAnchor) return;
-  geometryBusy={id:++geometryId,generation,signature,anchor:currentAnchor,textureRevision};
+  const currentAnchor=anchor();
+  if(jobSignature===geometrySignature && currentAnchor===geometryAnchor) return;
+  geometryBusy={id:++geometryId,generation,signature:jobSignature,anchor:currentAnchor,textureRevision};
   geometryWorker.postMessage({type:'build',id:geometryId,generation,eye:[...state.eye],tiles:geometryJobs.map(({key,pack,x,y})=>({key,x,y,pack:{...pack,available:undefined,tiles:undefined}}))});
 }
 function receiveGeometry({data}) {
   const request=geometryBusy; geometryBusy=null;
   if(!request || data.id!==request.id || data.generation!==generation) return;
   if(data.error) { failure=`Terrain refinement failed: ${data.error}`; geometryBroken=true; return; }
-  const signature=geometryJobs.map(j=>j.key).sort().join(',');
-  if(signature!==request.signature) return; // Tile selection changed while building.
+  if(jobSignature!==request.signature) return; // Tile selection changed while building.
   // Upload over several frames, then swap the whole conforming topology at once.
   geometryUpload={request,data,cursor:0,staged:new Map()};
 }
@@ -184,6 +214,7 @@ function refreshTiles() {
   if(cell===lastCell) return; lastCell=cell;
   desired.clear(); queue=[];
   geometryJobs=selectTiles(packs,state.eye,terrain);
+  jobSignature=geometryJobs.map(j=>j.key).sort().join(',');
   for(const job of geometryJobs) {
     desired.add(job.key);
     const retry=tileRetries.get(job.key);
@@ -211,6 +242,7 @@ return {
     ]);
     terrain=new Terrain(elevation,tree,model.terrain);
     if(!gl)throw Error('WebGL 2 is unavailable. Enable graphics acceleration or try another browser.');
+    loadSky(image=>{if(!disposed){sky=createSky(image);loop.wake();}});
     prog=program();projectionLocation=gl.getUniformLocation(prog,'projection');cameraLocation=gl.getUniformLocation(prog,'camera');gl.enable(gl.DEPTH_TEST);
     levelLocation=gl.getUniformLocation(prog,'imageryLevel');gl.useProgram(prog);gl.uniform1i(gl.getUniformLocation(prog,'imagery'),0);
     snowEnabledLocation=gl.getUniformLocation(prog,'snowEnabled');snowLineLocation=gl.getUniformLocation(prog,'snowLine');
@@ -245,14 +277,20 @@ return {
     geometrySignature='';geometryAnchor='';splitVertices=0;geometrySpacing=0;cancelGeometryUpload();
     for(const tile of tiles.values())dispose(tile);tiles.clear();refreshTiles();pump();
   },
+  get needsFrame(){
+    loop.wakeAt(nextTileRetry);
+    return Boolean(active||queue.length||geometryBusy||geometryUpload);
+  },
   frame(pose,now) {
     state=pose;
-    const dpr=Math.min(devicePixelRatio,2),w=Math.round(canvas.clientWidth*dpr),h=Math.round(canvas.clientHeight*dpr);
+    const dpr=scenePixelRatio(devicePixelRatio,rendering.reducedResolution),w=Math.round(canvas.clientWidth*dpr),h=Math.round(canvas.clientHeight*dpr);
     if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;gl.viewport(0,0,w,h);}
   refreshTiles();pump();uploadTexture();uploadGeometry();updateGeometry();
-  gl.clearColor(.56,.68,.73,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.useProgram(prog);
+  const camera=view(state.eye,state.yaw,state.pitch,state.roll);
+  gl.clearColor(.56,.68,.73,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  sky?.draw(camera,w/h);gl.useProgram(prog);
   gl.uniform1i(snowEnabledLocation,winter?1:0);gl.uniform1f(snowLineLocation,snowLine);
-  gl.uniformMatrix4fv(projectionLocation,false,perspective(Math.PI/3,w/h,(state.near??30)/1000,100));gl.uniformMatrix4fv(cameraLocation,false,view(state.eye,state.yaw,state.pitch,state.roll));
+  gl.uniformMatrix4fv(projectionLocation,false,perspective(Math.PI/3,w/h,(state.near??30)/1000,100));gl.uniformMatrix4fv(cameraLocation,false,camera);
   for(const mask of coverage.values()) {
     gl.activeTexture(gl.TEXTURE0+mask.unit); gl.bindTexture(gl.TEXTURE_2D,mask.texture);
     if(mask.dirty) { gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,mask.width,mask.height,gl.RED_INTEGER,gl.UNSIGNED_BYTE,mask.data); mask.dirty=false; }
@@ -277,7 +315,7 @@ return {
       terrain:'Original 100 m ground grid',imagery:'Original Flytastic imagery',fovDegrees:60};
   },
   dispose() {
-    disposed=true;geometryWorker?.terminate();cancelGeometryUpload();
+    disposed=true;sky?.dispose();geometryWorker?.terminate();cancelGeometryUpload();
     for(const job of tileRequests.values())job.controller.abort();
     for(const task of textureUploads){task.bitmap.close();task.resolve();}textureUploads.length=0;
     for(const tile of tiles.values())dispose(tile);tiles.clear();

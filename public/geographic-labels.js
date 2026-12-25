@@ -16,7 +16,7 @@ function drawPlace(ctx,x,y,text,peak,sheet,flag){
 // Keep drawing the last completed selection while the next one is prepared.
 // Each yield is a budget checkpoint, except 'waiting' which ends this frame.
 export function createLabelSelection(renderer,groups,enabled,clock=()=>performance.now()){
-  let selected=[],pending,next=0;
+  let selected=[],pending,next=0,lastView;
   function* select(state,width,height){
     const [east,,z]=state.eye,candidates=[];
     for(const [key,entries] of Object.entries(groups))if(enabled[key]){
@@ -55,9 +55,12 @@ export function createLabelSelection(renderer,groups,enabled,clock=()=>performan
     return result;
   }
   return {
-    invalidate(){next=0;},
-    frame(state,now,width,height){
-      if(!pending&&now>=next){pending=select(state,width,height);next=now+250;}
+    invalidate(){next=0;lastView=undefined;},
+    get pending(){return Boolean(pending);},
+    frame(state,now,width,height,view){
+      if(!pending&&now>=next&&(view===undefined||view!==lastView)){
+        pending=select(state,width,height);next=now+250;lastView=view;
+      }
       const deadline=clock()+1;
       while(pending&&clock()<deadline){
         const {done,value}=pending.next();
@@ -71,7 +74,7 @@ export function createLabelSelection(renderer,groups,enabled,clock=()=>performan
 
 // One bounded canvas overlay shared by both renderers. Terrain reads use only
 // existing local/loaded data; optional labels never trigger scenery requests.
-export function createGeographicLabels(renderer,setCredit) {
+export function createGeographicLabels(renderer,setCredit,wake) {
   const canvas=document.getElementById('geographic-labels'),ctx=canvas.getContext('2d');
   const message=document.getElementById('overlay-status');
   const controller=new AbortController(),signal=controller.signal;
@@ -80,9 +83,15 @@ export function createGeographicLabels(renderer,setCredit) {
   const drawRoutes=createRouteLabels(renderer);
   const selection=createLabelSelection(renderer,groups,enabled);
   let flags,image,villageFlags,villageImage,destroyed=false;
+  let dirty=true,lastView,lastSelection,lastRoutes,lastWalkLabels;
+  const panels=document.querySelectorAll('header,aside,.place-search,.flight-controls,footer,#message,#renderer-credits,#overlay-credits,#view-menu,#locate,.telemetry,#house-card');
+  function invalidate(){dirty=true;wake();}
+  const observer=new ResizeObserver(invalidate);
+  for(const panel of panels)observer.observe(panel);
   const controls={villages:document.getElementById('village-names'),peaks:document.getElementById('mountain-peaks')};
   const params=new URLSearchParams(location.search);
   function report() {
+    invalidate();
     message.textContent=Object.entries(status).filter(([,value])=>value==='error').map(([key])=>`${key==='villageFlags'?'Village-specific flags':key==='flags'?'Flags':key==='peaks'?'Mountain peaks':'Village names'} unavailable${loadErrors[key]?`: ${loadErrors[key]}`:'.'}`).join(' ');
     setCredit(Object.keys(groups).some(key=>enabled[key]&&status[key]==='ready'));
   }
@@ -159,15 +168,22 @@ export function createGeographicLabels(renderer,setCredit) {
       return groups.villages.filter(p=>!id||!flags?.mapping.has(p.id)||flags.mapping.get(p.id)===id);
     },
     get status(){return {...status,errors:{...loadErrors},enabled:{...enabled},counts:{villages:groups.villages.length,peaks:groups.peaks.length}};},
+    get pending(){return selection.pending;},
     frame(state,now,clearance) {
       const width=canvas.clientWidth,height=canvas.clientHeight,dpr=Math.min(devicePixelRatio,2);
+      const view=[...state.eye,state.yaw,state.pitch,state.roll,state.near,width,height,dpr,renderer.terrainRevision].join('/');
+      const selected=selection.frame(state,now,width,height,view);
+      const walkLabels=renderer.walkLabels;
+      const routes=[renderer.routeRevision,clearance].join('/');
+      const numbers=Boolean(renderer.updateHouseNumbers?.(now));
+      if(!dirty&&view===lastView&&selected===lastSelection&&routes===lastRoutes&&walkLabels===lastWalkLabels&&
+        numbers===Boolean(status.houseNumbers)&&!renderer.houseNumbersChanged&&!drawRoutes.due(now))return;
+      dirty=false;lastView=view;lastSelection=selected;lastRoutes=routes;lastWalkLabels=walkLabels;
       if(canvas.width!==Math.round(width*dpr)||canvas.height!==Math.round(height*dpr)){canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr);}
       ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,width,height);status.shown=0;
-      const selected=selection.frame(state,now,width,height);
-      const blocked=[...document.querySelectorAll('header,aside,.place-search,.flight-controls,footer,#message,#renderer-credits,#overlay-credits,#view-menu,#locate,.telemetry,#house-card')]
+      const blocked=[...panels]
         .filter(el=>!el.hidden).map(el=>el.getBoundingClientRect()).filter(r=>r.width&&r.height);
       placeStyle(ctx);
-      const walkLabels=renderer.walkLabels;
       walkLabels?.begin();
       for(const {p,altitude,text} of selected) {
         if(!enabled[p.group])continue;
@@ -192,6 +208,6 @@ export function createGeographicLabels(renderer,setCredit) {
       status.houseNumbers=renderer.layoutHouseNumbers?.(ctx,now,width,height,blocked,48-status.shown);
       status.shown+=status.houseNumbers?.labels.length??0;
     },
-    dispose(){destroyed=true;controller.abort();renderer.walkLabels?.dispose();ctx.clearRect(0,0,canvas.width,canvas.height);},
+    dispose(){destroyed=true;observer.disconnect();controller.abort();renderer.walkLabels?.dispose();ctx.clearRect(0,0,canvas.width,canvas.height);},
   };
 }

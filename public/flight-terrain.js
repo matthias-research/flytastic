@@ -2,7 +2,7 @@ import { swissToWgs } from './swiss-coordinates.js';
 
 // Loaded Cesium heights serve flight synchronously. Missing look-ahead samples
 // are fetched in bounded batches, so terrain following never blocks a frame.
-export function createFlightTerrain(C,viewer,departureProvider=viewer.terrainProvider) {
+export function createFlightTerrain(C,viewer,departureProvider=viewer.terrainProvider,loop) {
   const cache=new Map(),queued=new Map(),spacing=4e-6;
   let pending=false,nextRequest=0,disposed=false;
   const key=p=>`${Math.round(p.longitude/spacing)}/${Math.round(p.latitude/spacing)}`;
@@ -20,12 +20,14 @@ export function createFlightTerrain(C,viewer,departureProvider=viewer.terrainPro
       if(queued.size<64)queued.set(k,p);return undefined;
     },
     update(now) {
-      if(disposed||pending||now<nextRequest||!queued.size)return;
+      if(disposed||pending||!queued.size)return;
+      if(now<nextRequest){loop?.wakeAt(nextRequest);return;}
       const batch=[...queued],provider=viewer.terrainProvider;queued.clear();pending=true;nextRequest=now+500;
       C.sampleTerrain(provider,14,batch.map(([,p])=>p)).then(points=>{
         if(disposed||provider!==viewer.terrainProvider)return;
         points.forEach((p,i)=>{if(Number.isFinite(p.height))cache.set(batch[i][0],p.height);});
         while(cache.size>512)cache.delete(cache.keys().next().value);
+        loop?.wake();
       }).catch(()=>{}).finally(()=>{pending=false;});
     },
     clear(){cache.clear();queued.clear();},

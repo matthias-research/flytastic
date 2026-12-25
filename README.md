@@ -599,6 +599,37 @@ Sources: [SWISSIMAGE](https://www.swisstopo.admin.ch/en/orthoimage-swissimage-10
 [terrain service](https://docs.geo.admin.ch/visualize-data/terrain-service.html).
 
 
+## Rendering
+
+**Ansicht → Debug** has four independent rendering settings. The viewer uses
+mobile defaults for a coarse primary pointer or a browser reporting a mobile
+device. Resizing a desktop window leaves its settings alone.
+
+| Setting | Mobile | Desktop | URL parameter |
+| --- | --- | --- | --- |
+| Rendering on demand | On | Off | `renderOnDemand` |
+| Reduced resolution | On | Off | `reducedResolution` |
+| Ambient occlusion | Off | On if supported | `ao` |
+| Antialiasing | Off | On | `antialiasing` |
+
+Only changed settings are written to the URL (`1` for on, `0` for off).
+The normal 3D resolution uses the device pixel ratio up to 2. Reduced resolution
+uses 75% of the device pixel ratio, capped at 1. The interface and overlay
+canvas keep their usual resolution. Swisstopo switches between 4× and single
+sampling in place. Original Flytastic restores the camera on reload when
+changing antialiasing and has no ambient occlusion stage.
+
+On-demand rendering sleeps after motion and pending scene updates settle.
+Input, resizing and arriving data wake the viewer. Both modes reuse unchanged
+label layouts, route selections and roof lookups. Run `npm run test:rendering`
+for browser checks of both sets of defaults, toggles, idle work and navigation.
+
+Both terrain viewers share a daylight sky in `public/sky.jpg`. It follows
+the camera's heading, pitch and bank and stays fixed during translation.
+The image contains the whole upper hemisphere in stereographic projection.
+Run `npm run prepare:sky` with Chrome and WebGL 2 to regenerate it after
+changing the cloud or lighting parameters in `scripts/prepare-sky.mjs`.
+
 ## Mobile controls
 
 On phones with fullscreen support, turning to landscape offers **Vollbild

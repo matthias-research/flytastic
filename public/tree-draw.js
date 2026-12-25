@@ -146,6 +146,7 @@ export function createTreeDraw(C,viewer,warmup,capacity){
   detach=warmup.attach(primitive,{gpuPending:new Set(),onGpuReady(){ready=true;},canDraw:()=>batches.some(b=>b.count)});
   viewer.scene.primitives.add(primitive);
   return {
+    get pending(){return active&&!failed&&(!ready||batches.length<8);},
     begin(enabled,radius){
       active=enabled;
       if(failed||!active)return false;

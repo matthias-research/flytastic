@@ -66,7 +66,7 @@ export function pickAddressRoof(C,scene,parts,excluded,address){
   return {...address,feature,part,point:C.Cartesian3.fromDegrees(address.longitude,address.latitude,height+2)};
 }
 
-export function createAddressCache(){
+export function createAddressCache(onChange){
   const tiles=new Map();
   async function load(key,tile){
     try{
@@ -82,6 +82,7 @@ export function createAddressCache(){
       tile.error=error.message;tile.retryAt=performance.now()+30000;
       console.warn('House numbers unavailable for '+key,error.message);
     }
+    if(!tile.controller.signal.aborted)onChange?.();
   }
   return {
     get(key,now){
@@ -110,12 +111,15 @@ function inGroundCell(C,point,clips){
   return clips.rectangles.some(r=>x>=r.x&&x<=r.z&&y>=r.y&&y<=r.w);
 }
 
-export function createHouseNumbers(C,viewer){
-  const scene=viewer.scene,cache=createAddressCache(),metadata=new WeakMap();
+export function createHouseNumbers(C,viewer,loop){
+  const scene=viewer.scene,metadata=new WeakMap();
+  const cache=createAddressCache(()=>{refreshNeeded=true;loop.wake();});
   const labels=scene.primitives.add(new C.LabelCollection({scene}));
   const spatial=new WeakMap(),hits=new Map();
   const active=new Map(),font='bold 13px "Segoe UI", sans-serif';
   let candidates=[],next=0,loading=false,error='';
+  let parts=new Set(),radius,clips,position,refreshNeeded=true,dirty=true,retryAt=Infinity;
+  let unchecked=[];
   function roofs(part){
     if(metadata.has(part))return metadata.get(part);
     const result=[];
@@ -135,11 +139,11 @@ export function createHouseNumbers(C,viewer){
     metadata.set(part,result);
     return result;
   }
-  function refresh(parts,radius,now){
+  function refresh(now){
     const tiles=new Map(),buildings=new Map(),legacyKeys=new Set();
     const camera=C.Cartographic.fromCartesian(viewer.camera.positionWC);
     const [east,north]=wgsToSwiss(C.Math.toDegrees(camera.longitude),C.Math.toDegrees(camera.latitude));
-    candidates=[];loading=false;error='';
+    candidates=[];unchecked=[];loading=false;error='';retryAt=Infinity;
     for(const part of parts)for(const item of roofs(part)){
       if(item.legacy){if(Math.hypot(item.x-east,item.y-north)<=radius+100)legacyKeys.add(item.key);continue;}
       const {roof,point}=item;
@@ -151,7 +155,7 @@ export function createHouseNumbers(C,viewer){
     for(const {roof,feature,part} of buildings.values()){
       if(!tiles.has(roof.key))tiles.set(roof.key,cache.get(roof.key,now));
       const tile=tiles.get(roof.key);
-      if(tile.error){error=tile.error;continue;}
+      if(tile.error){error=tile.error;retryAt=Math.min(retryAt,tile.retryAt);continue;}
       if(!tile.data){loading=true;continue;}
       for(const [index,p] of numberPositions(roof,tile.data[roof.egid]).entries()){
         const point=C.Cartesian3.fromDegrees(p.longitude,p.latitude,roof.height+2);
@@ -164,29 +168,52 @@ export function createHouseNumbers(C,viewer){
     for(const key of legacyKeys){
       if(!tiles.has(key))tiles.set(key,cache.get(key,now));
       const tile=tiles.get(key);
-      if(tile.error){error=tile.error;continue;}
+      if(tile.error){error=tile.error;retryAt=Math.min(retryAt,tile.retryAt);continue;}
       if(!tile.data){loading=true;continue;}
       if(!spatial.has(tile.data))spatial.set(tile.data,createAddressSpatialIndex(tile.data));
       for(const address of spatial.get(tile.data).near(east,north,radius))entrances.set(address.key,address);
     }
-    let budget=4;
-    for(const address of [...entrances.values()].sort((a,b)=>Number(hits.has(a.key))-Number(hits.has(b.key))||Math.hypot(a.x-east,a.y-north)-Math.hypot(b.x-east,b.y-north))){
-      let entry=hits.get(address.key);
-      if(entry?.candidate&&!parts.has(entry.candidate.part)){hits.delete(address.key);entry=undefined;}
-      if((!entry||now>=entry.retryAt)&&budget>0){
-        budget--;
-        const candidate=pickAddressRoof(C,scene,parts,labels,address);
-        entry={candidate,retryAt:now+(candidate?Infinity:3000)};hits.set(address.key,entry);
-      }
-      if(!entry)continue;
-      if(entry.candidate)candidates.push({...entry.candidate,distance:C.Cartesian3.distance(entry.candidate.point,viewer.camera.positionWC)});
+    for(const address of entrances.values()){
+      if(!hits.has(address.key))unchecked.push(address);
+      else includeHit(hits.get(address.key));
     }
     for(const key of hits.keys())if(!entrances.has(key))hits.delete(key);
-    candidates.sort((a,b)=>a.distance-b.distance);
+    unchecked.sort((a,b)=>Math.hypot(b.x-east,b.y-north)-Math.hypot(a.x-east,a.y-north));
+  }
+  function includeHit(hit){
+    if(hit)candidates.push({...hit,distance:C.Cartesian3.distance(hit.point,viewer.camera.positionWC)});
   }
   return {
-    frame(ctx,now,width,height,blocked,limit,parts,radius,clips){
-      if(now>=next){refresh(parts,radius,now);next=now+180;}
+    get dirty(){return dirty;},
+    update(now,visible,range,cells){
+      const added=[...visible].some(part=>!parts.has(part));
+      if(added||visible.size!==parts.size){
+        // A miss can become a hit when another roof arrives. Retain hits
+        // only while the exact part is visible, even across equal-size swaps.
+        for(const [key,hit] of hits)if(hit?!visible.has(hit.part):added)hits.delete(key);
+        parts=visible;refreshNeeded=dirty=true;
+      }
+      if(clips?.signature!==cells?.signature)dirty=true;
+      clips=cells;
+      if(radius!==range||!C.Cartesian3.equals(position,viewer.camera.positionWC)){
+        radius=range;position=C.Cartesian3.clone(viewer.camera.positionWC,position);refreshNeeded=true;
+      }
+      if(now>=retryAt)refreshNeeded=true;
+      if(now>=next&&(refreshNeeded||unchecked.length)){
+        if(refreshNeeded){refresh(now);refreshNeeded=false;}
+        // Process the remaining legacy entrances without rebuilding the
+        // spatial query and every modern roof on each budget slice.
+        for(let i=0;i<4&&unchecked.length;i++){
+          const address=unchecked.pop(),hit=pickAddressRoof(C,scene,parts,labels,address);
+          hits.set(address.key,hit);includeHit(hit);
+        }
+        candidates.sort((a,b)=>a.distance-b.distance);
+        dirty=true;next=now+180;
+      }
+      loop.wakeAt(refreshNeeded||unchecked.length?next:retryAt);
+    },
+    frame(ctx,now,width,height,blocked,limit){
+      dirty=false;
       const shown=[],used=new Set();
       ctx.save();ctx.font=font;
       for(const item of candidates){
@@ -215,7 +242,7 @@ export function createHouseNumbers(C,viewer){
       }
       ctx.restore();
       for(const [key,label] of active)if(!used.has(key)){labels.remove(label);active.delete(key);}
-      return {labels:shown,loading,error};
+      return {labels:shown,loading,error,pending:loading||refreshNeeded||unchecked.length>0};
     },
     dispose(){cache.dispose();scene.primitives.remove(labels);},
   };

@@ -142,4 +142,8 @@ aside{top:calc(max(16px,env(safe-area-inset-top)) + 112px);left:max(16px,env(saf
 #debug-panel>summary::before{content:"▸";color:var(--accent)}
 #debug-panel[open]>summary::before{content:"▾"}
 #debug-panel>summary::-webkit-details-marker{display:none}
+#rendering{margin:0 0 16px;padding:4px 0 8px;border:0;border-bottom:1px solid #514b5b}
+#rendering legend{padding:0;font-size:12px;font-weight:600;color:var(--accent)}
+#rendering .checkbox-label{min-height:34px;margin:0;font-size:13px;cursor:pointer}
+@media(pointer:coarse){#rendering .checkbox-label{min-height:44px}}
 @media(pointer:coarse){#view-options .view-layers>.checkbox-label,#view-options .view-season>.checkbox-label{min-height:44px}}

@@ -54,6 +54,13 @@
     </details>
     <details id="debug-panel">
       <summary>Debug</summary>
+      <fieldset id="rendering">
+        <legend>Rendering</legend>
+        <label class="checkbox-label"><input id="render-on-demand" type="checkbox" disabled> Rendering on demand</label>
+        <label class="checkbox-label"><input id="reduced-resolution" type="checkbox" disabled> Reduced resolution</label>
+        <label class="checkbox-label"><input id="ambient-occlusion" type="checkbox" disabled> Ambient occlusion</label>
+        <label class="checkbox-label"><input id="antialiasing" type="checkbox" disabled> Antialiasing</label>
+      </fieldset>
     <p class="eyebrow">TAKE A DIFFERENT PERSPECTIVE</p>
     <h1>The Alps.<br>From above.</h1>
     <p class="intro" id="model-description">Explore the Flytastic landscape,<br>one mountain at a time.</p>
@@ -96,7 +103,6 @@
         <input id="tree-radius" type="range" min="100" max="1000" step="10" value="100" aria-describedby="tree-radius-note" disabled>
         <p class="model-credit" id="tree-radius-note" hidden></p>
       </div>
-      <label class="checkbox-label"><input id="ambient-occlusion" type="checkbox" checked disabled> Ambient occlusion</label>
       <label class="checkbox-label"><input id="building-materials" type="checkbox" checked disabled> Material grain</label>
       <label id="detail-surface-label" class="checkbox-label" hidden><input id="detail-surface" type="checkbox" disabled> Raised terrain with complete detail tiles</label>
       <p id="detail-surface-note" class="model-credit" hidden>Closest tiles use ground terrain with all their houses and trees. Coarser tiles retain roofs and canopies.</p>

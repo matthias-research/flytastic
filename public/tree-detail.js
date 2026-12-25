@@ -49,6 +49,7 @@ export function sourceColor(rgb,id,coverage){
 
 export function createTreeDetail(C,viewer,warmup,{makeDraw=createTreeDraw}={}){
   let draw,selected=new Map(),lastEye,lastDirection,lastTime=-Infinity,lastRadius,lastOuter;
+  let lastSelection,previousTiles=[];
   let closeCount=0,mediumCount=0,farthest=0,farthestIntermediate=0;
   let previousTime,slowMs=0,fastMs=0,quality=1;
   const counts=new Uint32Array(outerRange);
@@ -70,9 +71,8 @@ export function createTreeDetail(C,viewer,warmup,{makeDraw=createTreeDraw}={}){
     }
     return radius;
   }
-  function choose(entries,frame,eye,radius,outer){
+  function choose(entries,frame,eye,radius,outer,ready){
     const tiles=[],trees=[];
-    counts.fill(0);
     const camera=viewer.camera;
     const planes=camera.frustum?.computeCullingVolume(eye,camera.directionWC,camera.upWC).planes;
     let budget=DETAIL.maxFeatures*Math.ceil(outer/100);
@@ -84,6 +84,12 @@ export function createTreeDetail(C,viewer,warmup,{makeDraw=createTreeDraw}={}){
       const distance=C.Cartesian3.distance(eye,sphere.center)-sphere.radius;
       if(distance<=outer+10)tiles.push({e,distance});
     }
+    // Keep drawing the selected instances every frame. Only rescan individual
+    // trees if the frustum, quality budget or actual source tiles have changed.
+    const key=[eye.x,eye.y,eye.z,radius,outer,quality,ready,...(planes??[]).flatMap(p=>[p.x,p.y,p.z,p.w])].join('/');
+    if(key===lastSelection&&tiles.length===previousTiles.length&&tiles.every(({e},i)=>e===previousTiles[i]))return selected;
+    lastSelection=key;previousTiles=tiles.map(t=>t.e);
+    counts.fill(0);
     for(const tile of tiles.sort((a,b)=>a.distance-b.distance)){
       const e=tile.e;
       for(let part=0;part<e.trees.length;part++){
@@ -126,7 +132,7 @@ export function createTreeDetail(C,viewer,warmup,{makeDraw=createTreeDraw}={}){
       closeCount=mediumCount=farthest=farthestIntermediate=0;
       const outer=Math.min(outerRange,sceneryRadius||outerRange);
       const ready=draw?.begin(enabled,outer);
-      if(!enabled){selected.clear();lastEye=previousTime=undefined;return;}
+      if(!enabled){selected.clear();previousTiles=[];lastSelection=lastEye=previousTime=undefined;return;}
       updateBudget(now);
       const eye=viewer.camera.positionWC,direction=viewer.camera.directionWC;
       if(lastEye&&radius===lastRadius&&outer===lastOuter&&now-lastTime<250){
@@ -134,7 +140,7 @@ export function createTreeDetail(C,viewer,warmup,{makeDraw=createTreeDraw}={}){
         const turned=direction&&(!lastDirection||C.Cartesian3.distance(direction,lastDirection)>.02);
         if(!turned&&(delta<.5||(delta<4&&now-lastTime<40)))return;
       }
-      selected=choose(entries,frame,eye,radius,outer);
+      selected=choose(entries,frame,eye,radius,outer,ready);
       if(selected.size&&!draw)draw=makeDraw(C,viewer,warmup,capacity);
       if(!ready)selected.clear();
       lastEye=C.Cartesian3.clone(eye,lastEye);lastTime=now;lastRadius=radius;
@@ -162,6 +168,7 @@ export function createTreeDetail(C,viewer,warmup,{makeDraw=createTreeDraw}={}){
         }
       }
     },
+    get pending(){return draw?.pending;},
     get status(){return {close:closeCount,medium:mediumCount};},
     get farthestMeters(){return farthest;},
     get farthestIntermediateMeters(){return farthestIntermediate;},

@@ -12,12 +12,15 @@ import { createGeographicLabels } from './geographic-labels.js';
 import {flightDetailRadius,treeDetailRadius} from './near-detail-policy.js';
 import {appearanceId,resolvedAppearance,validateAppearance} from './house-appearance.js';
 import {configureOsmControls} from './osm.js';
+import {createFrameLoop,renderingControls,renderingSettings} from './rendering.js';
 
 const $=id=>document.getElementById(id),surface=$('viewport'),params=new URLSearchParams(location.search);
 const modelId=params.get('model')==='swisstopo'?'swisstopo':params.get('model')==='original'?'original':$('model').value;
 let flattened=params.get('flattened')!=='0';
 let nearDetail=params.get('detail')!=='0';
-let ambientOcclusion=params.get('ao')!=='0',materialDetail=params.get('materials')!=='0';
+const rendering=renderingSettings(params,matchMedia('(pointer: coarse)').matches||navigator.userAgentData?.mobile===true);
+const loop=createFrameLoop(frame);
+let materialDetail=params.get('materials')!=='0';
 let detailSurface=params.get('detailSurface')==='1';
 let flightRadius=flightDetailRadius(params.get('detailRadius'));
 let treeRadius=treeDetailRadius(params.get('treeRadius'));
@@ -46,10 +49,16 @@ function overlayCredit(layer,visible){
 const camera=()=>({eye:[...state.eye],yaw:state.yaw,pitch:state.pitch,roll:state.roll,speed:+$('speed').value,destination:$('destination').value});
 const groundAt=(x,y)=>walking()&&renderer.walkGround?renderer.walkGround(x,y):renderer.ground(x,y);
 const ground=()=>groundAt(state.eye[0],-state.eye[2])??((flight?.lastGround??(state.eye[1]*1000-650))/1000);
-function notify(text){$('message').textContent=text;$('message').hidden=!text;}
+function setText(id,text){const el=$(id);if(el.textContent!==text)el.textContent=text;}
+function notify(text){
+  const message=$('message'),hidden=!text;
+  setText('message',text);
+  if(message.hidden!==hidden)message.hidden=hidden;
+}
 function pauseFlight(){flight=null;keys.clear();controls.reset();navigationMode='map';$('fly').textContent='Start cruise →';}
 function useFlightNavigation(){navigationMode=walking()?'walk':'flight';mapNavigation?.cancel();clearTimeout(cameraSaveTimer);}
 function saveMapCamera(){
+  loop.wake();
   // Only user input changes the target. Clearing a roof must not change mode.
   const terrain=groundAt(state.eye[0],-state.eye[2]);
   if(Number.isFinite(terrain))selectHeight(Math.round((state.eye[1]-terrain)*1000));
@@ -102,7 +111,24 @@ treeSlider.oninput=()=>{
 };
 treeSlider.oninput();
 treeSlider.onchange=()=>{const url=new URL(location.href);url.searchParams.set('treeRadius',treeRadius);history.replaceState(null,'',url);};
-$('ambient-occlusion').checked=ambientOcclusion;$('building-materials').checked=materialDetail;
+for(const [key,id] of renderingControls){
+  const input=$(id);
+  input.checked=rendering[key];
+  input.onchange=()=>{
+    rendering[key]=input.checked;
+    const url=new URL(location.href);url.searchParams.set(key,input.checked?'1':'0');
+    // Original Flytastic renders to the default framebuffer. Its antialias
+    // attribute is fixed when the WebGL context is created.
+    if(key==='antialiasing'&&modelId==='original'){
+      url.hash=cameraHash(camera());location.replace(url);return;
+    }
+    history.replaceState(null,'',url);
+    if(key==='ao')renderer.setAmbientOcclusion(input.checked);
+    if(key==='antialiasing')renderer.setAntialiasing(input.checked);
+    loop.wake();
+  };
+}
+$('building-materials').checked=materialDetail;
 $('detail-surface').checked=detailSurface;$('detail-surface-label').hidden=$('detail-surface-note').hidden=!nearDetail;
 $('house-debug').hidden=!nearDetail;
 function updateHouseAppearance(save=false) {
@@ -122,10 +148,6 @@ for(const [id,key] of [['house-lights','lights'],['house-ambient','ambient'],['h
   $(id).onchange=()=>updateHouseAppearance(true);
 }
 $('house-appearance-reset').onclick=()=>{houseAppearance={lights:1,ambient:1,walls:'#e9e7e2'};updateHouseAppearance(true);};
-$('ambient-occlusion').onchange=()=>{
-  ambientOcclusion=$('ambient-occlusion').checked;renderer.setAmbientOcclusion(ambientOcclusion);
-  const url=new URL(location.href);url.searchParams.set('ao',ambientOcclusion?'1':'0');history.replaceState(null,'',url);
-};
 $('building-materials').onchange=()=>{
   materialDetail=$('building-materials').checked;renderer.setMaterialDetail(materialDetail);
   const url=new URL(location.href);url.searchParams.set('materials',materialDetail?'1':'0');history.replaceState(null,'',url);
@@ -157,6 +179,7 @@ $('house-dismiss').onclick=closeHouse;
 $('flight-controls-toggle').onclick=()=>{
   const collapsed=$('flight-controls').classList.toggle('collapsed');
   $('flight-controls-body').hidden=collapsed;
+  controls.resize();
   $('flight-controls-label').hidden=!collapsed;
   $('flight-controls-toggle').setAttribute('aria-expanded',String(!collapsed));
   $('flight-controls-toggle').setAttribute('aria-label',collapsed?'Steuerung anzeigen':'Steuerung minimieren');
@@ -176,8 +199,8 @@ $('locate').onclick=()=>{
       const {longitude,latitude}=position.coords;
       await navigatePlace({longitude,latitude,name:'Mein Standort'},defaultWalkHeight);
     }
-    catch(e){notice=e.message;noticeUntil=performance.now()+7000;}finally{$('locate').disabled=false;}
-  },()=>{$('locate').disabled=false;notice='Standort nicht verfügbar. Bitte Standortfreigabe und HTTPS prüfen.';noticeUntil=performance.now()+8000;},{enableHighAccuracy:true,timeout:15000,maximumAge:30000});
+    catch(e){notice=e.message;noticeUntil=performance.now()+7000;}finally{$('locate').disabled=false;loop.wake();}
+  },()=>{$('locate').disabled=false;notice='Standort nicht verfügbar. Bitte Standortfreigabe und HTTPS prüfen.';noticeUntil=performance.now()+8000;loop.wake();},{enableHighAccuracy:true,timeout:15000,maximumAge:30000});
 };
 const clipboardKey='flytastic:house-appearance';
 let houseClipboard,copying=false;
@@ -278,6 +301,7 @@ const controls=configureFlightControls({activate:()=>startFlight(false),brake:()
   startFlight();
 },setPitch:value=>{
   if(!renderer||resetting)return;
+  loop.wake();
   useFlightNavigation();
   state.pitch=clamp(value,MIN_PITCH,MAX_PITCH);
   if(flight){flight.viewPitch=state.pitch;flight.state.pitch=state.pitch;}
@@ -301,6 +325,7 @@ function selectHeight(value){
 }
 function startFlight(cruise=false) {
   if(!renderer||resetting)return false;
+  loop.wake();
   if(!flight) {
     const height=sampleGround(state.eye[0]*1000,-state.eye[2]*1000);if(!walking()&&!Number.isFinite(height))return false;
     flight=new FlightController({east:state.eye[0]*1000,north:-state.eye[2]*1000,height:state.eye[1]*1000,heading:state.yaw,pitch:state.pitch,roll:state.roll},sampleGround,model.bounds.map((v,i)=>v*1000+(i<2?50:-50)),sampleRoof);
@@ -311,6 +336,7 @@ function startFlight(cruise=false) {
   if(cruise)flight.cruise=true;$('fly').textContent=walking()?'Pause walk Ⅱ':'Pause flight Ⅱ';return true;
 }
 async function reset(pose=null,place=null,isCurrent=()=>true) {
+  loop.wake();
   if(!place)placeSearch?.cancelNavigation();
   mapNavigation?.cancel();clearTimeout(cameraSaveTimer);
   const id=++resetId;pauseFlight();notice='';noticeUntil=0;resetting=true;$('fly').disabled=$('reset').disabled=true;
@@ -333,7 +359,7 @@ async function reset(pose=null,place=null,isCurrent=()=>true) {
     document.title=place?`Flytastic · ${place.name}`:'Flytastic — Swiss terrain explorer';
     return true;
   } catch(error){if(id===resetId&&isCurrent()){if(place)throw error;failure=`Terrain unavailable: ${error.message}. Reset view to retry.`;}return false;}
-  finally{if(id===resetId){resetting=false;$('reset').disabled=false;$('fly').disabled=Boolean(failure);}}
+  finally{if(id===resetId){resetting=false;$('reset').disabled=false;$('fly').disabled=Boolean(failure);loop.wake();}}
 }
 async function navigatePlace(place,arrivalHeight,isCurrent,facePlace=false) {
   const [east,north]=wgsToSwiss(place.longitude,place.latitude);
@@ -352,8 +378,12 @@ window.flytasticMetrics={reset:()=>metrics.reset(),snapshot:()=>metrics.snapshot
 if(globalThis.PerformanceObserver&&PerformanceObserver.supportedEntryTypes.includes('longtask'))new PerformanceObserver(list=>{
   if(!document.hidden)for(const entry of list.getEntries())metrics.longTask(entry.duration);
 }).observe({type:'longtask'});
-window.addEventListener('blur',()=>{pauseFlight();mapNavigation?.cancel();});
-document.addEventListener('visibilitychange',()=>{metrics.previous=undefined;if(document.hidden)pauseFlight();});
+window.addEventListener('blur',()=>{pauseFlight();mapNavigation?.cancel();loop.wake();});
+document.addEventListener('visibilitychange',()=>{metrics.previous=frame.previous=undefined;if(document.hidden)pauseFlight();else loop.wake();});
+window.addEventListener('resize',()=>{controls.resize();loop.wake();});
+for(const event of ['pointerdown','pointerup','pointercancel','click','input','change','toggle','keydown','keyup']){
+  document.addEventListener(event,loop.wake,true);
+}
 window.addEventListener('keydown',e=>{
   if(e.defaultPrevented||e.ctrlKey||e.metaKey||e.altKey)return;
   if(e.code==='Escape'){e.preventDefault();pauseFlight();return;}
@@ -366,7 +396,8 @@ window.addEventListener('keydown',e=>{
 });
 window.addEventListener('keyup',e=>keys.delete(e.code));
 $('speed').oninput=()=>{$('speed-value').textContent=`${$('speed').value} km/h`;};
-function frame(now) {
+function frame(now,resuming) {
+  if(resuming)frame.previous=metrics.previous=undefined;
   if(!document.hidden)metrics.frame(now);else metrics.previous=undefined;
   const dt=Math.min((now-frame.previous)/1000,.2)||0;frame.previous=now;
   const lift=Number(keys.has('KeyE'))-Number(keys.has('KeyQ'));
@@ -386,6 +417,7 @@ function frame(now) {
     const braking=!flight.cruise&&!keys.has('KeyW')&&!keys.has('ArrowUp')&&!(input.held&&input.y>.02);
     walkSurface.update(east,north,now,targetHeight,heading,velocity*flight.speed/3.6,{ahead,braking});
   }else walkSurface?.suspend();
+  const previousHeight=state.eye[1];
   if(flight&&!resetting) {
     flight.speedLimit=+$('speed').value;
     flight.x=keys.has('KeyD')||keys.has('ArrowRight')?1:keys.has('KeyA')||keys.has('ArrowLeft')?-1:input.x;
@@ -399,14 +431,14 @@ function frame(now) {
   const status=renderer.frame(state,now),error=failure||status.error;
   reportOsm?.(status.osm);
   try{geographicLabels?.frame(state,now,clearance);}catch(error){console.warn('Geographic labels disabled:',error);geographicLabels?.dispose();geographicLabels=null;$('overlay-status').textContent='Geographic labels unavailable.';$('village-names').disabled=$('mountain-peaks').disabled=true;overlayCredit('labels',false);}
-  $('position').textContent=`${state.eye[0].toFixed(2)} E / ${(-state.eye[2]).toFixed(2)} N`;
+  setText('position',`${state.eye[0].toFixed(2)} E / ${(-state.eye[2]).toFixed(2)} N`);
   const altitude=Math.round(state.eye[1]*1000).toLocaleString(),speed=flight?flight.state.velocity*flight.speed:0;
-  $('mobile-height').textContent=altitude;
-  $('mobile-speed').textContent=Math.round(speed).toLocaleString();
-  $('altitude').textContent=`${altitude} m`;
-  $('heading').textContent=`${((state.yaw*180/Math.PI%360+360)%360).toFixed(0).padStart(3,'0')}°`;
+  setText('mobile-height',altitude);
+  setText('mobile-speed',Math.round(speed).toLocaleString());
+  setText('altitude',`${altitude} m`);
+  setText('heading',`${((state.yaw*180/Math.PI%360+360)%360).toFixed(0).padStart(3,'0')}°`);
   const walkNotice=flight?.waiting?(walkSurface?.error?'Walking surface unavailable · retrying…':'Loading walking surface…'):'';
-  $('stats').textContent=status.description;
+  setText('stats',status.description);
   notify(error||walkNotice||(resetting?'Loading departure…':'')||(now<noticeUntil?notice:''));
   if(modelId==='swisstopo') {
     const d=status.nearDetail;
@@ -416,13 +448,19 @@ function frame(now) {
         numbers?.loading?'Hausnummern werden geladen …':'Bis 300 m Entfernung · ©swisstopo';
       if($('house-number-status').textContent!==text)$('house-number-status').textContent=text;
     }
-    $('near-detail-status').textContent=!nearDetail?'':d?.error?`Scenery unavailable: ${d.error}`:!d?.active?'Loading scenery…':d.mode==='flight'?`Flight scenery · ${flightRadius} m radius${d.readyTiles?'':' · loading…'}`:d.readyTiles?'View-based scenery ready.':'Loading visible scenery…';
+    setText('near-detail-status',!nearDetail?'':d?.error?`Scenery unavailable: ${d.error}`:!d?.active?'Loading scenery…':d.mode==='flight'?`Flight scenery · ${flightRadius} m radius${d.readyTiles?'':' · loading…'}`:d.readyTiles?'View-based scenery ready.':'Loading visible scenery…');
   }
   window.flytastic={...status,ready:!resetting,model:modelId,rendererId,navigationMode,winter,snowLine,labels:geographicLabels?.status,flattened:modelId==='swisstopo'?flattened:undefined,eye:[...state.eye],yaw:state.yaw,pitch:state.pitch,roll:state.roll,flightActive:Boolean(flight),clearance,error,
     walking:walking(),walkWaiting:flight?.waiting??false,targetHeight,speed};
-  requestAnimationFrame(frame);
+  if(!rendering.renderOnDemand)return true;
+  if(now<noticeUntil)loop.wakeAt(noticeUntil);
+  // A released stick can still leave momentum, bank or a climb to finish.
+  const moving=flight&&(speed||flight.waiting||Math.abs(flight.state.turn)>.00001||
+    Math.abs(state.roll)>.00001||Math.abs(state.eye[1]-previousHeight)>dt*.000001);
+  return Boolean(steering||moving||renderer.needsFrame||geographicLabels?.pending);
 }
-window.flytasticSession={camera,sampleHeight:(east,north)=>renderer.ground(east,north)*1000,diagnostics:()=>renderer.diagnostics()};
+window.flytasticSession={camera,sampleHeight:(east,north)=>renderer.ground(east,north)*1000,
+  diagnostics:()=>({...renderer.diagnostics(),renderOnDemand:rendering.renderOnDemand,sleeping:loop.sleeping})};
 async function boot() {
   const response=await fetch('/api/models');if(!response.ok)throw Error('Could not load the model list');models=await response.json();
   model=models.find(m=>m.id===modelId);if(!model?.available)throw Error('Original Flytastic data is unavailable. Restore GEODAT or select Swisstopo.');
@@ -431,16 +469,17 @@ async function boot() {
   $('model-description').textContent=modelId==='original'?'The original Flytastic landscape and renderer.':'Live swisstopo imagery and terrain across Switzerland.';
   $('terrain-caption').textContent=modelId==='original'?'ORIGINAL FLYTASTIC':'SWISSTOPO · CESIUM';
   const module=modelId==='original'?await import('./renderers/flytastic.js'):await import('./renderers/cesium.js');
-  renderer=module.createRenderer({canvas:$('scene'),host:$('cesium-scene'),credits:$('renderer-credits')});await renderer.init({model,flattened});
+  renderer=module.createRenderer({canvas:$('scene'),host:$('cesium-scene'),credits:$('renderer-credits'),rendering,loop});await renderer.init({model,flattened});
   updateHouseAppearance();
   if(modelId==='swisstopo'){
-    review.init();renderer.setAmbientOcclusion(ambientOcclusion);renderer.setMaterialDetail(materialDetail);
+    review.init();renderer.setMaterialDetail(materialDetail);
     renderer.setFlightRadius(flightRadius);$('flight-radius').disabled=false;
     renderer.setTreeRadius(treeRadius);treeSlider.disabled=params.get('treeDetail')==='0';
     $('ambient-occlusion').disabled=!renderer.ambientOcclusion.supported;
     $('ambient-occlusion').checked=renderer.ambientOcclusion.enabled;
     $('building-materials').disabled=false;
-  }
+  }else $('ambient-occlusion').parentElement.hidden=true;
+  for(const [key,id] of renderingControls)if(key!=='ao')$(id).disabled=false;
   if(modelId==='swisstopo'&&nearDetail)renderer.setNearDetail(true,detailSurface);
   updateWinter();
   $('winter').disabled=$('snow-line').disabled=false;
@@ -449,7 +488,7 @@ async function boot() {
   await reset(pose);$('model').disabled=false;$('flattened').disabled=modelId==='swisstopo'&&nearDetail;$('near-detail').disabled=modelId!=='swisstopo';controls.enable();
   $('detail-surface').disabled=modelId!=='swisstopo';
   for(const id of ['house-lights','house-ambient','house-walls','house-appearance-reset'])$(id).disabled=modelId!=='swisstopo';
-  geographicLabels=createGeographicLabels(renderer,visible=>overlayCredit('labels',visible));
+  geographicLabels=createGeographicLabels(renderer,visible=>overlayCredit('labels',visible),loop.wake);
   if(modelId==='swisstopo')updateHouseNumbers();
   if(modelId==='swisstopo')reportOsm=configureOsmControls(renderer,visible=>overlayCredit('osm',visible));
   placeSearch=configurePlaceSearch((place,isCurrent)=>navigatePlace(place,searchArrivalHeight,isCurrent,true),
@@ -461,8 +500,8 @@ async function boot() {
     activate:()=>{if(resetting)return false;pauseFlight();placeSearch.cancelNavigation();return true;},onChange:saveMapCamera,
   });
   $('fly').onclick=()=>{if(flight)pauseFlight();else startFlight(true);$('flight-pad').focus();};
-  $('reset').onclick=()=>reset();$('destination').onchange=()=>reset();requestAnimationFrame(frame);
+  $('reset').onclick=()=>reset();$('destination').onchange=()=>reset();loop.start();
 }
-window.addEventListener('pagehide',()=>{walkSurface?.dispose();geographicLabels?.dispose();renderer?.dispose();});
+window.addEventListener('pagehide',()=>{loop.stop();walkSurface?.dispose();geographicLabels?.dispose();renderer?.dispose();});
 window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
 boot().catch(error=>{console.error(error);notify(error.message);$('stats').textContent='Unable to start';$('model').disabled=false;window.flytastic={ready:false,error:error.message};});
