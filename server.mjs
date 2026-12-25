@@ -32,7 +32,7 @@ files.set('/house-numbers.js','house-numbers.js');
 files.set('/house-numbers/manifest.json','house-numbers/manifest.json');
 files.set('/place-search.js','place-search.js');
 files.set('/map-navigation.js','map-navigation.js');
-for(const name of ['osm.js','renderers/osm.js','route-labels.js','overlays/interlaken.json'])files.set('/'+name,name);
+for(const name of ['osm.js','route-tiles.js','renderers/osm.js','route-labels.js','overlays/interlaken.json'])files.set('/'+name,name);
 mime.txt='text/plain; charset=utf-8';
 for(const name of ['geographic-labels.js','overlay-layout.js','overlay-flags.js','overlays/villages.json','overlays/peaks.json','overlays/flags.json','overlays/flags-979a1e2220220fc2.png','overlays/credits.html','overlays/flag-credits.json','overlays/LICENSE.txt'])files.set(`/${name}`,name);
 files.set('/overlays/village-flags.json','overlays/village-flags.json');
@@ -64,6 +64,8 @@ const server=http.createServer(async(req,res)=>{
       const relative=decodeURIComponent(pathname.slice('/vendor/cesium/'.length)),file=path.resolve(cesiumRoot,relative),inside=path.relative(cesiumRoot,file);
       if(inside.startsWith('..')||path.isAbsolute(inside)){res.writeHead(403).end('Forbidden');return;}
       body=await readFile(file);type=mime[path.extname(file).slice(1)]||'application/octet-stream';
+    }else if(/^\/overlays\/routes\/(?:index\.json|\d+-\d+-[a-f0-9]{16}\.json\.gz)$/.test(pathname)){
+      body=await readFile(new URL(pathname.slice(1),publicRoot));type=pathname.endsWith('.gz')?'application/gzip':mime.json;
     }else if(/^\/house-numbers\/\d{2}-\d{1,2}\.gz$/.test(pathname)){
       body=await readFile(new URL(pathname.slice(1),publicRoot));type='application/gzip';
     }else if(/^\/overlays\/village-flags-[a-f0-9]{16}\.png$/.test(pathname)){

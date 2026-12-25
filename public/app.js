@@ -348,12 +348,6 @@ async function navigatePlace(place,arrivalHeight,isCurrent,facePlace=false) {
   $('flight-pad').focus({preventScroll:true});
   return true;
 }
-function showInterlaken(){
-  const [east,north]=wgsToSwiss(7.858,46.709);
-  $('view-options').hidden=true;$('view-menu').setAttribute('aria-expanded','false');
-  closeHouse();$('destination').value='interlaken';
-  reset({...camera(),eye:[east/1000,3.4,-north/1000],yaw:Math.PI,pitch:-.85,roll:0});
-}
 window.flytasticMetrics={reset:()=>metrics.reset(),snapshot:()=>metrics.snapshot()};
 if(globalThis.PerformanceObserver&&PerformanceObserver.supportedEntryTypes.includes('longtask'))new PerformanceObserver(list=>{
   if(!document.hidden)for(const entry of list.getEntries())metrics.longTask(entry.duration);
@@ -457,7 +451,7 @@ async function boot() {
   for(const id of ['house-lights','house-ambient','house-walls','house-appearance-reset'])$(id).disabled=modelId!=='swisstopo';
   geographicLabels=createGeographicLabels(renderer,visible=>overlayCredit('labels',visible));
   if(modelId==='swisstopo')updateHouseNumbers();
-  if(modelId==='swisstopo')reportOsm=configureOsmControls(renderer,showInterlaken,visible=>overlayCredit('osm',visible));
+  if(modelId==='swisstopo')reportOsm=configureOsmControls(renderer,visible=>overlayCredit('osm',visible));
   placeSearch=configurePlaceSearch((place,isCurrent)=>navigatePlace(place,searchArrivalHeight,isCurrent,true),
     id=>geographicLabels?.villagesInMunicipality(id)??[]);
   $('place-search').disabled=false;

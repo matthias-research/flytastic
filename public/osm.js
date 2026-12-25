@@ -5,6 +5,8 @@ export const osmLayers=[
   {id:'secondary',label:'Nebenstrassen',color:'#ffffff',width:3},
   {id:'local',label:'Quartierstrassen',color:'#cbd2d9',width:2},
   {id:'trails',label:'Wanderwege und Pfade',color:'#ff4545',width:2,dash:12},
+  {id:'cycle',label:'Velowege',color:'#b85cff',width:3},
+  {id:'pistes',label:'Skipisten',color:'#42c8ff',width:3,dash:16},
   {id:'rail',label:'Bahnlinien',color:'#373944',width:3},
   {id:'tunnels',label:'Tunnel',color:'#c9dcff',width:3,dash:18,alpha:.6},
 ];
@@ -38,25 +40,33 @@ export function osmSettings(params){
   return {layers,opacity};
 }
 
-export function configureOsmControls(renderer,showInterlaken,setCredit){
+export function configureOsmControls(renderer,setCredit){
   const byId=id=>document.getElementById(id);
+  const transport=byId('transport-routes');
+  const transportLayers=osmLayers.filter(layer=>!['trails','cycle','pistes'].includes(layer.id)).map(layer=>layer.id);
   const all=byId('osm-all'),range=byId('osm-opacity'),status=byId('osm-status');
   const streets=byId('osm-street-names'),tunnels=byId('osm-tunnel-names');
   const params=new URLSearchParams(location.search),initial=osmSettings(params);
   streets.checked=params.get('streetNames')!=='0';tunnels.checked=params.get('tunnelNames')!=='0';
   streets.onchange=tunnels.onchange=()=>update(true);
   range.value=initial.opacity;
+  const publicInputs={trails:'osm-trails',cycle:'cycle-routes',pistes:'ski-pistes'};
   const inputs=osmLayers.map(layer=>{
-    const row=document.createElement('label'),input=document.createElement('input'),sample=document.createElement('span');
-    input.type='checkbox';input.id='osm-'+layer.id;input.value=layer.id;input.checked=initial.layers.includes(layer.id);
+    const row=document.createElement('label'),input=publicInputs[layer.id]?byId(publicInputs[layer.id]):document.createElement('input'),sample=document.createElement('span');
+    input.disabled=false;
+    input.type='checkbox';if(!publicInputs[layer.id])input.id='osm-'+layer.id;input.value=layer.id;input.checked=initial.layers.includes(layer.id);
     sample.style.borderTop=layer.width+'px '+(layer.dash?'dashed':'solid')+' '+layer.color;
     sample.style.opacity=layer.alpha??1;
-    row.className='checkbox-label';row.append(input,layer.label,sample);byId('osm-layers').append(row);
+    if(!publicInputs[layer.id]){
+      row.className='checkbox-label';row.append(input,layer.label,sample);byId('osm-layers').append(row);
+    }
     input.onchange=()=>update(true);
     return input;
   });
   function update(save){
     const layers=inputs.filter(input=>input.checked).map(input=>input.value);
+    transport.checked=transportLayers.every(id=>layers.includes(id));
+    transport.indeterminate=!transport.checked&&transportLayers.some(id=>layers.includes(id));
     all.checked=layers.length===inputs.length;all.indeterminate=layers.length>0&&!all.checked;
     byId('osm-opacity-value').textContent=range.value+'%';
     streets.disabled=!layers.some(id=>streetLayers.includes(id));
@@ -79,9 +89,11 @@ export function configureOsmControls(renderer,showInterlaken,setCredit){
   }
   all.onchange=()=>selectAll(all.checked);
   range.oninput=()=>update(false);range.onchange=()=>update(true);
-  byId('osm-visit').onclick=()=>{
-    if(!inputs.some(input=>input.checked))selectAll(true);
-    showInterlaken();
+  transport.disabled=false;
+  transport.onchange=()=>{
+    for(const input of inputs)if(transportLayers.includes(input.value))input.checked=transport.checked;
+    if(transport.checked){streets.checked=true;tunnels.checked=true;}
+    update(true);
   };
   update(false);
   byId('osm-panel').hidden=false;

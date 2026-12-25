@@ -108,7 +108,7 @@ aside{top:calc(max(16px,env(safe-area-inset-top)) + 112px);left:max(16px,env(saf
 @media(max-width:600px){#message{bottom:224px}}
 @media(max-width:600px) and (min-height:481px){#house-card{bottom:224px;max-height:calc(100dvh - 240px)}}
 
-/* Keep attribution available in Ansicht > Über without covering the map. */
+/* Keep attribution available in Ansicht > Info without covering the map. */
 #about-panel{margin-bottom:16px;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
 #about-panel summary{cursor:pointer;min-height:44px;display:flex;align-items:center;gap:8px;font-size:14px}
 #about-panel summary::before{content:"▸";color:var(--accent)}
@@ -128,3 +128,18 @@ aside{top:calc(max(16px,env(safe-area-inset-top)) + 112px);left:max(16px,env(saf
 #flight-controls-toggle svg{width:16px;height:16px;flex:none}
 .flight-controls.collapsed #flight-controls-toggle{width:auto;padding:0 8px}
 .flight-controls.collapsed #flight-controls-toggle svg{transform:rotate(180deg)}
+
+/* Compact public layers; advanced controls stay inside Debug. */
+#view-options .view-layers>.checkbox-label,#view-options .view-season>.checkbox-label{min-height:36px;margin:0;font-size:14px;cursor:pointer}
+#view-options .checkbox-label input[type=checkbox]{width:16px;height:16px;margin:0;flex:none}
+#view-options .checkbox-label:has(input:disabled){opacity:.5;cursor:default}
+#view-options .view-season{border-block:1px solid #514b5b;padding-block:8px;margin-block:8px}
+#view-options #snow-settings{margin:4px 0 0 24px}
+#view-options #snow-settings label{font-size:12px;letter-spacing:0}
+#view-options #snow-settings input{margin:8px 0}
+#view-options #about-panel{margin:0}
+#debug-panel>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;gap:8px;font-size:14px;list-style:none}
+#debug-panel>summary::before{content:"▸";color:var(--accent)}
+#debug-panel[open]>summary::before{content:"▾"}
+#debug-panel>summary::-webkit-details-marker{display:none}
+@media(pointer:coarse){#view-options .view-layers>.checkbox-label,#view-options .view-season>.checkbox-label{min-height:44px}}

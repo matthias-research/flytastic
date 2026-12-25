@@ -14,6 +14,7 @@ export function roofMetadata(feature){
 export function numberPositions(roof,value){
   if(typeof value==='string'&&value)return [{number:value,longitude:roof.longitude,latitude:roof.latitude}];
   if(!Array.isArray(value))return [];
+  if(value.length===1&&typeof value[0]?.[0]==='string'&&value[0][0]&&Number.isFinite(value[0][1])&&Number.isFinite(value[0][2]))return [{number:value[0][0],longitude:roof.longitude,latitude:roof.latitude}];
   const positions=[];
   for(const entry of value){
     if(!Array.isArray(entry))continue;
@@ -23,6 +24,46 @@ export function numberPositions(roof,value){
     positions.push({number,longitude,latitude});
   }
   return positions;
+}
+
+// Entrance positions are also needed where older building tiles lack EGIDs.
+export function createAddressSpatialIndex(data){
+  const cells=new Map();
+  for(const [id,entries] of Object.entries(data)){
+    const egid=Number(id);if(!Number.isSafeInteger(egid)||egid<=0||!Array.isArray(entries))continue;
+    entries.forEach((entry,index)=>{
+      if(!Array.isArray(entry))return;
+      const [number,x,y]=entry;
+      if(typeof number!=='string'||!number||!Number.isFinite(x)||!Number.isFinite(y))return;
+      const key=Math.floor(x/50)+','+Math.floor(y/50);
+      if(!cells.has(key))cells.set(key,[]);
+      const [longitude,latitude]=swissToWgs(x,y);
+      cells.get(key).push({egid,number,x,y,longitude,latitude,key:egid+'/'+index});
+    });
+  }
+  return {near(x,y,radius){
+    const result=[];
+    for(let i=Math.floor((x-radius)/50);i<=Math.floor((x+radius)/50);i++)for(let j=Math.floor((y-radius)/50);j<=Math.floor((y+radius)/50);j++){
+      for(const item of cells.get(i+','+j)??[])if(Math.hypot(item.x-x,item.y-y)<=radius)result.push(item);
+    }
+    return result;
+  }};
+}
+
+// Intersect the actual roof above the official entrance. Do not assign an
+// address to a neighbouring building just because its centre is close by.
+export function pickAddressRoof(C,scene,parts,excluded,address){
+  const origin=C.Cartesian3.fromDegrees(address.longitude,address.latitude,6000);
+  const ground=C.Cartesian3.fromDegrees(address.longitude,address.latitude,0);
+  const direction=C.Cartesian3.normalize(C.Cartesian3.subtract(ground,origin,new C.Cartesian3()),new C.Cartesian3());
+  const hit=scene.pickFromRay(new C.Ray(origin,direction),[excluded],.1);
+  const feature=hit?.object,part=feature?.content;
+  if(!hit?.position||!parts.has(part)||typeof feature.getProperty!=='function'||roofMetadata(feature))return;
+  const egid=Number(feature.getProperty('EGID'));
+  if(Number.isSafeInteger(egid)&&egid>0&&egid!==address.egid)return;
+  const height=C.Cartographic.fromCartesian(hit.position).height;
+  if(!Number.isFinite(height)||height<0||height>5000)return;
+  return {...address,feature,part,point:C.Cartesian3.fromDegrees(address.longitude,address.latitude,height+2)};
 }
 
 export function createAddressCache(){
@@ -72,6 +113,7 @@ function inGroundCell(C,point,clips){
 export function createHouseNumbers(C,viewer){
   const scene=viewer.scene,cache=createAddressCache(),metadata=new WeakMap();
   const labels=scene.primitives.add(new C.LabelCollection({scene}));
+  const spatial=new WeakMap(),hits=new Map();
   const active=new Map(),font='bold 13px "Segoe UI", sans-serif';
   let candidates=[],next=0,loading=false,error='';
   function roofs(part){
@@ -79,7 +121,14 @@ export function createHouseNumbers(C,viewer){
     const result=[];
     for(let i=0;i<part.featuresLength;i++){
       const feature=part.getFeature(i),roof=roofMetadata(feature);
-      if(!roof)continue;
+      if(!roof){
+        const longitude=Number(feature.getProperty('Longitude')),latitude=Number(feature.getProperty('Latitude'));
+        if(longitude>5&&longitude<11.5&&latitude>45&&latitude<48.5){
+          const [x,y]=wgsToSwiss(longitude,latitude);
+          result.push({legacy:true,x,y,key:Math.floor(x/10000)+'-'+Math.floor(y/10000)});
+        }
+        continue;
+      }
       const point=C.Cartesian3.fromDegrees(roof.longitude,roof.latitude,roof.height);
       result.push({roof,feature,point,part});
     }
@@ -87,9 +136,12 @@ export function createHouseNumbers(C,viewer){
     return result;
   }
   function refresh(parts,radius,now){
-    const tiles=new Map(),buildings=new Map();
+    const tiles=new Map(),buildings=new Map(),legacyKeys=new Set();
+    const camera=C.Cartographic.fromCartesian(viewer.camera.positionWC);
+    const [east,north]=wgsToSwiss(C.Math.toDegrees(camera.longitude),C.Math.toDegrees(camera.latitude));
     candidates=[];loading=false;error='';
     for(const part of parts)for(const item of roofs(part)){
+      if(item.legacy){if(Math.hypot(item.x-east,item.y-north)<=radius+100)legacyKeys.add(item.key);continue;}
       const {roof,point}=item;
       if(C.Cartesian3.distance(point,viewer.camera.positionWC)>radius)continue;
       // Roof and wall parts may repeat the same federal building ID.
@@ -108,6 +160,28 @@ export function createHouseNumbers(C,viewer){
         candidates.push({key:roof.egid+'/'+index,point,feature,part,egid:roof.egid,number:p.number,distance});
       }
     }
+    const entrances=new Map();
+    for(const key of legacyKeys){
+      if(!tiles.has(key))tiles.set(key,cache.get(key,now));
+      const tile=tiles.get(key);
+      if(tile.error){error=tile.error;continue;}
+      if(!tile.data){loading=true;continue;}
+      if(!spatial.has(tile.data))spatial.set(tile.data,createAddressSpatialIndex(tile.data));
+      for(const address of spatial.get(tile.data).near(east,north,radius))entrances.set(address.key,address);
+    }
+    let budget=4;
+    for(const address of [...entrances.values()].sort((a,b)=>Number(hits.has(a.key))-Number(hits.has(b.key))||Math.hypot(a.x-east,a.y-north)-Math.hypot(b.x-east,b.y-north))){
+      let entry=hits.get(address.key);
+      if(entry?.candidate&&!parts.has(entry.candidate.part)){hits.delete(address.key);entry=undefined;}
+      if((!entry||now>=entry.retryAt)&&budget>0){
+        budget--;
+        const candidate=pickAddressRoof(C,scene,parts,labels,address);
+        entry={candidate,retryAt:now+(candidate?Infinity:3000)};hits.set(address.key,entry);
+      }
+      if(!entry)continue;
+      if(entry.candidate)candidates.push({...entry.candidate,distance:C.Cartesian3.distance(entry.candidate.point,viewer.camera.positionWC)});
+    }
+    for(const key of hits.keys())if(!entrances.has(key))hits.delete(key);
     candidates.sort((a,b)=>a.distance-b.distance);
   }
   return {

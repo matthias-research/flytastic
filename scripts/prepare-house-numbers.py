@@ -41,7 +41,7 @@ tiles = defaultdict(dict)
 for egid, entrances in buildings.items():
     # A roof centre and its entrance may straddle a cell boundary. Replicate
     # edge records so a building only needs a lookup in its own cell.
-    value = entrances[0][0] if len(entrances) == 1 else sorted(entrances)
+    value = sorted(entrances)
     for _, x, y in entrances:
         for i in range((x-100)//10000, (x+100)//10000+1):
             for j in range((y-100)//10000, (y+100)//10000+1):
@@ -53,6 +53,7 @@ for key, tile in sorted(tiles.items()):
     (output / f"{key}.gz").write_bytes(gzip.compress(data, compresslevel=6, mtime=0))
 
 manifest = {
+    "positions": True,
     "source": SOURCE,
     "attribution": "©swisstopo",
     "terms": "https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices",

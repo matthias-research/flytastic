@@ -1,9 +1,9 @@
-Swiss settlement names, peak names and Interlaken routes
+Swiss settlement names, peak names and nationwide routes
 
 © OpenStreetMap contributors
 https://www.openstreetmap.org/copyright
 
-The accompanying villages.json, peaks.json and interlaken.json are extracts of the
+The accompanying villages.json, peaks.json, interlaken.json and routes/*.json.gz are extracts of the
 OpenStreetMap database, made available under the Open Data Commons Open Database
 License (ODbL) 1.0:
 https://opendatacommons.org/licenses/odbl/1-0/
@@ -26,3 +26,11 @@ terrain queries, geocoding queries, or rendered labels are included in this file
 When displaying these data on a map, include visible OpenStreetMap attribution
 linked to https://www.openstreetmap.org/copyright.
 
+
+routes/index.json and routes/*.json.gz contain nationwide road, railway, tunnel,
+hiking, bicycle and downhill ski route geometry from the Geofabrik Switzerland
+OpenStreetMap extract (including adjoining border areas). The index records the
+source URL, OSM snapshot timestamp, input SHA-256, attribution and licence.
+Route relation memberships are expanded into per-way layer membership; original
+way IDs, way tags and coordinates are preserved. Geofabrik source information:
+https://download.geofabrik.de/europe/switzerland/index.html

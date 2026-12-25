@@ -1,4 +1,5 @@
 {
+  "positions": true,
   "source": "https://data.geo.admin.ch/ch.swisstopo.amtliches-gebaeudeadressverzeichnis/amtliches-gebaeudeadressverzeichnis_ch/amtliches-gebaeudeadressverzeichnis_ch_2056.csv.zip",
   "attribution": "©swisstopo",
   "terms": "https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices",

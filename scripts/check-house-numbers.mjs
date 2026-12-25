@@ -79,6 +79,18 @@ try{
     await wait(()=>window.flytastic?.nearDetail?.houses>0);
     await page.waitForTimeout(1000);
     assert.deepEqual(await page.evaluate(()=>window.flytastic.labels.houseNumbers.labels),[]);
+    const staefa=cameraFromGeographic({longitude:8.723,latitude:47.24,height:550,heading:0,pitch:-.85});
+    await page.goto(base+'/?model=swisstopo&detail=1&houseNumbers=1'+cameraHash(staefa));
+    await wait(()=>window.flytastic?.labels?.houseNumbers?.labels.length>=5);
+    const staefaLabels=await page.evaluate(()=>window.flytastic.labels.houseNumbers);
+    assert.equal(staefaLabels.error,'');
+    const staefaAddresses=JSON.parse(gunzipSync(await readFile('public/house-numbers/69-23.gz')));
+    for(const {egid,number} of staefaLabels.labels)assert.ok(staefaAddresses[egid]?.some(entry=>entry[0]===number));
+    assert.ok(requests.some(url=>url.endsWith('/69-23.gz')));
+    console.log(staefaLabels.labels.length,'Stäfa house numbers on legacy buildings');
+    await shot('staefa');
+    await page.click('#view-menu');await page.uncheck('#house-numbers');
+    await wait(()=>!window.flytastic.labels.houseNumbers);
     assert.deepEqual(errors,[]);
   }catch(e){
     console.log(requests,await page.evaluate(()=>window.flytastic));await shot('failure');throw e;

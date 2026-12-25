@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {gzipSync,gunzipSync} from 'node:zlib';
 import {setTimeout} from 'node:timers/promises';
-import {roofMetadata,numberPositions,createAddressCache} from '../public/house-numbers.js';
+import {roofMetadata,numberPositions,createAddressCache,createAddressSpatialIndex,pickAddressRoof} from '../public/house-numbers.js';
 import {wgsToSwiss} from '../public/swiss-coordinates.js';
 
 function roof(overrides={}){
@@ -24,7 +24,7 @@ test('only georeferenced roofs with valid federal building IDs qualify',()=>{
 test('the Swiss cache preserves separate entrances on both sides of a tile boundary',async()=>{
   const load=async key=>JSON.parse(gunzipSync(await readFile(new URL('../public/house-numbers/'+key+'.gz',import.meta.url))));
   const north=await load('63-17'),south=await load('63-16');
-  assert.equal(north[1346337],'22');
+  assert.equal(north[1346337][0][0],'22');
   const entrances=north[190590471];
   assert.deepEqual(entrances,south[190590471]);
   const positions=numberPositions(roof(),entrances);
@@ -63,4 +63,36 @@ test('an unavailable address tile backs off and then retries',async t=>{
   assert.notEqual(cache.get('63-17',failed.retryAt),failed);
   assert.equal(fetch.mock.callCount(),2);
   cache.dispose();
+});
+
+
+test('spatial address lookup retains single entrances and distinct entrances of one building',()=>{
+  const index=createAddressSpatialIndex({
+    1:[['7',699999,239999]],2:[['8',700010,240000],['8a',700050,240000]],
+    3:'old tile',4:[['invalid',null,0]],5:[['far',710000,240000]],
+  });
+  assert.deepEqual(index.near(700000,240000,60).map(a=>[a.egid,a.number]).sort(),[[1,'7'],[2,'8'],[2,'8a']]);
+  assert.equal(index.near(700000,240000,5).length,1);
+});
+
+test('single entrance coordinate records preserve the existing model-centre placement',()=>{
+  assert.deepEqual(numberPositions(roof(),[['22a',631000,170000]]),[{number:'22a',longitude:7.856,latitude:46.686}]);
+});
+
+test('legacy address fallback requires a hit on a loaded building, respects known EGIDs and uses the actual roof height',async()=>{
+  const C=await import('cesium'),part={},parts=new Set([part]),excluded={};
+  const properties={Longitude:8.723,Latitude:47.24};
+  const feature={content:part,getProperty:key=>properties[key]};
+  const address={egid:76920,number:'20',longitude:8.723,latitude:47.24,key:'76920/0'};
+  let hit={object:feature,position:C.Cartesian3.fromDegrees(8.723,47.24,430)};
+  const scene={pickFromRay(ray,objects,width){assert.ok(ray.direction.z<0);assert.deepEqual(objects,[excluded]);assert.equal(width,.1);return hit;}};
+  const candidate=pickAddressRoof(C,scene,parts,excluded,address);
+  assert.equal(candidate.feature,feature);assert.equal(candidate.egid,76920);
+  assert.ok(Math.abs(C.Cartographic.fromCartesian(candidate.point).height-432)<.001);
+  properties.EGID=123;assert.equal(pickAddressRoof(C,scene,parts,excluded,address),undefined);
+  properties.EGID=76920;assert.ok(pickAddressRoof(C,scene,parts,excluded,address));
+  properties.DACH_MAX=430;assert.equal(pickAddressRoof(C,scene,parts,excluded,address),undefined,'Modern matching remains authoritative');
+  delete properties.DACH_MAX;
+  assert.equal(pickAddressRoof(C,scene,new Set(),excluded,address),undefined,'Trees, terrain and unloaded parts do not qualify');
+  hit=undefined;assert.equal(pickAddressRoof(C,scene,parts,excluded,address),undefined);
 });

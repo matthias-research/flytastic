@@ -33,7 +33,7 @@ test('local Interlaken data has source information and drawable geometry for eve
   assert.equal(source.license,'ODbL-1.0');
   assert.match(source.query,/out tags geom/);
   assert.equal(new Set(ways.map(w=>w.id)).size,ways.length);
-  const counts=new Map(osmLayers.map(l=>[l.id,0]));
+  const counts=new Map(osmLayers.filter(l=>!['cycle','pistes'].includes(l.id)).map(l=>[l.id,0]));
   for(const {coordinates,tags} of ways){
     assert.ok(coordinates.length>=4&&coordinates.length%2===0);
     assert.ok(coordinates.every((v,i)=>Number.isFinite(v)&&(i%2?v>46&&v<47:v>7&&v<9)));

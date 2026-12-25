@@ -1,4 +1,5 @@
 import {osmLayer,osmLayers,streetLayers} from '../osm.js';
+import {createRouteTileStore} from '../route-tiles.js';
 import {buildLabelRoutes} from '../route-labels.js';
 
 // The projected footprint narrows considerably at flight angles. Reserve
@@ -26,34 +27,42 @@ function lineMaterial(C,style,opacity){
   `}});
 }
 
-// One local extract. Cesium builds the ground geometry asynchronously. Limit
+// Nearby national route tiles. Cesium builds geometry asynchronously. Limit
 // the number of positions handed to its workers in any one animation frame.
 export function createOsmOverlay(C,viewer){
   const groups=osmLayers.map(style=>({style,ways:[],next:0,batches:[],enabled:false}));
-  let request,loaded=false,opacity=0,error='';
-  function clear(){
-    request?.abort();request=undefined;loaded=false;
+  const tiles=createRouteTileStore();
+  let loaded=false,opacity=0,error='',revision=-1,selected=[];
+  function clearGeometry(){
+    loaded=false;
     for(const group of groups){
       for(const batch of group.batches)viewer.scene.groundPrimitives.remove(batch);
       group.batches=[];group.ways=[];group.next=0;group.routes=undefined;
     }
   }
-  function fail(reason){
-    clear();error=reason.message||String(reason);console.warn('Interlaken overlay unavailable',reason);
+  function clear(){tiles.clear();clearGeometry();revision=-1;}
+  function fail(reason){clearGeometry();error=reason.message||String(reason);console.warn('Route overlay unavailable',reason);}
+  function view(){
+    const camera=viewer.camera,p=camera.positionCartographic;
+    const result={longitude:C.Math.toDegrees(p.longitude),latitude:C.Math.toDegrees(p.latitude),height:p.height};
+    const canvas=viewer.scene.canvas;
+    const ray=camera.getPickRay(new C.Cartesian2(canvas.clientWidth/2,canvas.clientHeight/2));
+    const hit=ray&&viewer.scene.globe.pick(ray,viewer.scene);
+    if(hit){const target=C.Cartographic.fromCartesian(hit);result.targetLongitude=C.Math.toDegrees(target.longitude);result.targetLatitude=C.Math.toDegrees(target.latitude);}
+    return result;
   }
-  async function load(){
-    const controller=request=new AbortController();
-    try{
-      if(!C.GroundPolylinePrimitive.isSupported(viewer.scene))throw Error('Ground polylines unavailable');
-      const response=await fetch('/overlays/interlaken.json',{signal:controller.signal});
-      if(!response.ok)throw Error('HTTP '+response.status);
-      const data=await response.json();
-      if(controller.signal.aborted)return;
-      if(data.format!=='flytastic-ways-v1'||!Array.isArray(data.ways)||!data.ways.length)throw Error('Invalid Interlaken extract');
+  function refresh(){
+    tiles.update(view(),selected);
+    const state=tiles.state;error=state.error;
+    if(revision!==state.revision){
+      revision=state.revision;clearGeometry();
       const lookup=new Map(groups.map(g=>[g.style.id,g]));
-      for(const way of data.ways)lookup.get(osmLayer(way.tags))?.ways.push(way);
-      loaded=true;request=undefined;
-    }catch(e){if(!controller.signal.aborted)fail(e);}
+      for(const way of state.ways){
+        for(const id of way.layers??[osmLayer(way.tags)])lookup.get(id)?.ways.push(way);
+      }
+      loaded=true;
+    }
+    return state.loading;
   }
   function addBatch(group){
     const {style,ways}=group,instances=[];
@@ -76,7 +85,7 @@ export function createOsmOverlay(C,viewer){
         .map(g=>g.routes??=buildLabelRoutes(g.style.id,g.ways));
     },
     set(layers,alpha,streetNames,tunnelNames){
-      opacity=alpha;error='';
+      opacity=alpha;error='';selected=layers;if(tiles.state.error)tiles.retry();
       for(const group of groups){
         group.enabled=layers.includes(group.style.id);
         group.names=group.style.id==='tunnels'?tunnelNames:streetNames&&streetLayers.includes(group.style.id);
@@ -86,10 +95,11 @@ export function createOsmOverlay(C,viewer){
         }
       }
       if(!layers.length)clear();
-      else if(!request&&!loaded)load();
+      else if(!C.GroundPolylinePrimitive.isSupported(viewer.scene))fail(Error('Ground polylines unavailable'));
     },
     frame(){
-      let pending=0,count=0,next;
+      let pending=0,count=0,next,loading=false;
+      if(selected.length&&opacity>0)try{loading=refresh();}catch(reason){fail(reason);}
       if(loaded&&opacity>0){
         for(const group of groups)if(group.enabled){
           for(const batch of group.batches)if(!batch.ready)pending++;
@@ -98,7 +108,7 @@ export function createOsmOverlay(C,viewer){
         }
         if(next&&pending<2)try{addBatch(next);}catch(e){fail(e);}
       }
-      return {loading:!error&&Boolean(request||next||pending),error,count,opacity};
+      return {loading:!error&&Boolean(loading||next||pending),error,count,opacity};
     },
     dispose:clear,
   };

@@ -93,7 +93,7 @@ represented by empty overrides. On the first upgrade the existing visible
 settings become trusted backups. Future saves and pastes change only the current
 settings. Restoring the same settings as the backup clears the review flag.
 
-Open **Ansicht → Hausänderungen prüfen** and enter the owner key. The local
+Open **Ansicht → Debug → Hausänderungen prüfen** and enter the owner key. The local
 server reads `FLYTASTIC_OWNER_KEY` or the `owner-key` file in the house data
 directory. The hosted app uses `OWNER_KEY`. The owner session lasts eight hours.
 **Geänderte Häuser hervorheben** marks changed houses in orange. Select a house
@@ -127,7 +127,11 @@ The viewer matches loaded buildings to the
 [official directory of building addresses](https://www.swisstopo.admin.ch/en/official-directory-of-building-addresses)
 by federal building ID (EGID). A single number uses the model centre.
 Buildings with multiple entrances use the individual address coordinates.
-Buildings without a matching official number or roof metadata stay unlabelled.
+Older building tiles, including Stäfa, may lack EGIDs or roof-height metadata.
+For these tiles the viewer uses official entrance coordinates and intersects the
+rendered roof directly, without assigning addresses to the nearest building.
+Entrances without a matching rendered roof stay unlabelled. Roof lookups are
+bounded and cached so numbers can appear progressively as buildings load.
 The Swiss address tiles load on demand independently of OpenStreetMap.
 ©swisstopo · [Terms of use](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices).
 
@@ -146,49 +150,44 @@ python scripts/prepare-house-numbers.py
 Run `npm run test:house-numbers` for Chrome checks and screenshots in
 `.local/house-numbers/`.
 
-### OpenStreetMap around Interlaken (Swisstopo)
+### Nationwide route layers (Swisstopo)
 
-Under **Ansicht → OpenStreetMap · Interlaken**, choose **Interlaken anzeigen**
-to fly to an overview. If no layers are selected, this enables all seven.
-Use the checkboxes for individual road classes, paths, railways and tunnels.
-**Deckkraft** changes opacity. The overlay starts off. Links retain the selection
-and opacity, for example `/?model=swisstopo&osm=all&osmOpacity=85` or
-`/?model=swisstopo&osm=primary,secondary,trails`.
+**Ansicht → Verkehrswege** groups road classes, railways, tunnels and their names.
+**Wanderwege**, **Velowege** and **Skipisten** toggle independently. Skipisten are
+mapped downhill runs and do not depend on the Winter appearance setting.
+Velowege includes bicycle/MTB route relation members, dedicated cycleways and
+mapped cycle lanes. Hiking/foot route relation members supplement path tagging.
+These are OSM map features, not live opening, safety or accessibility information.
+The Geofabrik Switzerland extract includes adjacent border areas.
 
-**Strassennamen** and **Tunnelnamen** start enabled for their respective
-line layers. Hide them independently with `streetNames=0` or `tunnelNames=0`.
-The dot stays pinned to one point on the route while it is inside the central
-80% of the view on both axes and within range of the camera. If either limit
-is crossed, the label jumps to a visible stretch within range or hides if
-none is available. The 3D distance limit is 1.5 km up to 500 m above ground,
-then three times the camera's height above ground. Short and minor roads
-have tighter limits. Short streets retain a midpoint anchor. Labels yield to terrain,
-settlements, peaks and controls. Tunnel labels prefer the OSM `tunnel:name`
-tag and fall back to the name of the way. Motorways without a name can
-display a route number such as A8.
+**Debug → Verkehrswege · Details** contains individual road classes, name controls
+and opacity. Route selections and opacity remain in URL parameters, for example
+`/?model=swisstopo&osm=primary,cycle,pistes&osmOpacity=85`.
 
-The viewer loads [the local OSM extract](public/overlays/interlaken.json) on
-first use. The snapshot includes complete ways intersecting the query area
-(7.78–7.955° E, 46.625–46.735° N). Coverage ends around Interlaken.
-Dashed red lines include mapped paths and selected hiking tracks, steps and
-footways. They do not identify an official hiking network. Tunnels have a
-separate dashed layer. Cesium drapes all lines on the active terrain, including
-bridge and tunnel alignments. Raised terrain can carry lines over canopies.
+The viewer loads `public/overlays/routes/index.json`, then nearby compressed tiles
+on demand, with two concurrent downloads, at most 49 selected tiles and a decoded
+cache of 64 tiles. Ways shared across tile borders are deduplicated by OSM way ID.
+Distant geometry is replaced as the camera moves; high-altitude views show a bounded
+local selection rather than rendering every road in the country.
+Data attribution, snapshot time, counts and the input checksum are in the index.
+The old Interlaken extract remains only as a regression fixture.
 
-The extract keeps way IDs, OSM tags, flat longitude/latitude pairs, the exact
-query and source metadata. © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
-[ODbL 1.0](public/overlays/LICENSE.txt). To refresh from the
-[Swiss Overpass API](https://overpass.osm.ch/), run these commands from
-the project root in PowerShell. No Overpass calls run in the viewer or build.
+Regenerate from the public [Geofabrik Switzerland PBF](https://download.geofabrik.de/europe/switzerland/index.html):
 
 ```powershell
-New-Item -ItemType Directory -Force .local
-$url = node scripts/prepare-interlaken.mjs --url
-curl.exe --fail --compressed --output .local/interlaken-overpass.json $url
-if ($LASTEXITCODE -eq 0) { node scripts/prepare-interlaken.mjs }
+python -m pip install --target .local/osm-python osmium==4.4.0
+curl.exe --fail --location --output .local/switzerland-latest.osm.pbf https://download.geofabrik.de/europe/switzerland-latest.osm.pbf
+python scripts/prepare-switzerland-routes.py
+node scripts/check-route-data.mjs
 ```
 
-Run `npm run test:osm` for the Chrome check. Screenshots go to `.local/osm-check/`.
+The generator retains complete way coordinates and original way tags, expands
+nested hiking/bicycle/piste route relation memberships, excludes indoor features
+and area polygons, and writes content-addressed gzip tiles before the new index.
+It needs several GB of memory for node locations and extracted geometry.
+Publish the index and its referenced tiles together. The static Cloudflare build
+copies this directory; the local server serves the same paths.
+
 
 ### Nearby houses and trees (Swisstopo)
 
@@ -221,7 +220,7 @@ and conifer variants. They inherit swisstopo's position, rotation, scale and
 sampled canopy color. The variant is a stable visual choice based on location.
 It does not identify the real species. Level 2 extends all the way to the
 trunk, with 1,420 triangles per broadleaf tree and 1,948 per conifer.
-Under **Ansicht → Baumdetails · Stufe 2**, set its range from 100 to 1000 m
+Under **Ansicht → Debug → Baumdetails · Stufe 2**, set its range from 100 to 1000 m
 in 10 m steps. The default is 100 m. The URL saves it as `treeRadius`.
 
 At the default setting Level 2 blends into lighter trees between 75 and
@@ -704,3 +703,7 @@ once and failed promises are evicted so later requests can recover. No tunnel
 access rules are bypassed. Run `node scripts/check-protected-decoders.mjs` for
 worker checks covering authentication, login-page rejection, retry, concurrent
 loading, GeoTIFF exports and actual Draco WASM initialization.
+
+The **Ansicht** menu puts attribution under **Info** and advanced controls under
+**Debug**. Run `npm run test:menu` for desktop/mobile menu and grouped-control checks
+without terrain downloads, and `npm run test:osm` for the live route viewer check.
